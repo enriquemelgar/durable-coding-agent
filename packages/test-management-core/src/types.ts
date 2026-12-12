@@ -24,12 +24,22 @@ export interface TestCaseDraft {
   preconditions: string[];
   steps: TestStep[];
   sourceRequirementId: string;
+  folder?: string;
 }
 
 export interface CreatedTestCase {
   id: string;
   url?: string;
   externalId: string;
+  folder?: string;
+}
+
+export interface TestCreationRecord {
+  externalId: string;
+  testCaseId: string;
+  folder: string;
+  sourceRequirementId: string;
+  createdAt: string;
 }
 
 export interface RequirementSource {

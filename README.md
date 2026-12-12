@@ -74,7 +74,9 @@ Start it:
 pnpm run dashboard
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dashboard is bound to localhost by default and does not expose project paths publicly.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dashboard is bound to localhost by default and does not expose project paths publicly. On first start it asks you to authenticate with ChatGPT OAuth; the server must remain running for chat requests.
+
+The menu separates flaky-test intelligence, Zephyr test-creation analytics by folder, and agent chat. Project state is read from `.pi/ci-history.jsonl`, `.pi/test-creation-history.jsonl`, and `.pi/agent.sqlite`.
 
 ## Playwright failure analysis
 
