@@ -21,6 +21,8 @@ auth.json
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
 # Logs and temporary files
 *.log

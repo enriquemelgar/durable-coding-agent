@@ -1,0 +1,26 @@
+# Harness bootstrap
+
+## Goal
+
+Create a minimal, durable Pi coding agent that can be reproduced in another repository.
+
+## Required steps
+
+1. Create a Node.js TypeScript project using `pnpm`.
+2. Install `@earendil-works/chord`, `@earendil-works/pi-ai`, and `@earendil-works/pi-durable`.
+3. Configure `tsconfig.json` with NodeNext modules and strict checking.
+4. Configure a Pi AI provider. Prefer OAuth for ChatGPT subscriptions; never assume an API key exists.
+5. Install `CodingTools` from `@earendil-works/pi-durable/tools`.
+6. Use `NodeExecutionEnv` for repository-local file and shell operations.
+7. Store each project's durable conversation under `<project>/.pi/agent.sqlite`.
+8. Resume the harness before accepting new work.
+9. Use stable `requestId` values for retries and webhook deliveries.
+10. Load local credentials with `dotenv` from `.env`; use a secret manager in production.
+11. Keep runtime state, credentials, and logs out of Git.
+
+## Acceptance checks
+
+- `pnpm run typecheck` passes.
+- The agent can read, edit, and test a sample repository.
+- Killing the process during a run and restarting resumes the run.
+- A second project gets an independent SQLite state file.
