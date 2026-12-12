@@ -1,0 +1,18 @@
+# Security review
+
+## Required checks
+
+- Credentials are supplied through `.env` locally or a secret manager in production.
+- OAuth credentials, `.env`, `.env.*`, `auth.json`, private keys, and certificates are not committed.
+- `.pi/` and SQLite files are ignored.
+- Webhook requests have bounded body size.
+- GitHub signatures use HMAC verification with a constant-time comparison.
+- GitLab and Jenkins webhook tokens are compared securely.
+- Project paths are resolved and validated before creating an execution environment.
+- The agent cannot write outside the selected project unless explicitly configured.
+- CI logs are treated as untrusted input and are not executed as shell commands.
+- Rerun, cancel, deploy, and merge operations require explicit authorization.
+
+## Review output
+
+Record findings as `severity`, `location`, `risk`, and `recommended mitigation`. Block production deployment when webhook authentication is incomplete.

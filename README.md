@@ -1,0 +1,127 @@
+# Durable SDET Coding Agent
+
+A provider-agnostic SDET harness using Pi Durable. It keeps coding-agent conversations durable per project and receives normalized CI pipeline events from GitLab, GitHub, or Jenkins.
+
+## Configure local secrets
+
+Copy the template and fill in your local credentials:
+
+```bash
+cp .env.example .env
+```
+
+Both the agent and CI watcher load `.env` automatically. `.env` is ignored by Git and must never be committed.
+
+For production, configure the same variables through your deployment platform's secret manager instead of uploading `.env`.
+
+## Run the agent
+
+```bash
+pnpm run typecheck
+pnpm run agent /path/to/project "Investigate the latest test failure"
+```
+
+Each target project stores private runtime state in:
+
+```text
+/path/to/project/.pi/agent.sqlite
+```
+
+## Run the CI watcher
+
+```bash
+PORT=8787 \
+PI_AGENT_WEBHOOK_URL=http://localhost:9000/events \
+pnpm run watcher
+```
+
+Webhook endpoints:
+
+- `POST /webhooks/gitlab`
+- `POST /webhooks/github`
+- `POST /webhooks/jenkins`
+
+## Reuse the skills
+
+The reusable operating procedures are in `skills/`. Copy `AGENTS.md` and the relevant skill directories into a new harness project. The skills cover bootstrap, SDET triage, provider adapters, validation, and security.
+
+## Project layout
+
+```text
+apps/agent              Pi Durable coding agent
+apps/ci-watcher         CI webhook service
+packages/ci-core        Provider-neutral CI contracts and deduplication
+packages/ci-providers   GitLab, GitHub, and Jenkins adapters
+skills/                 Reusable agent operating procedures
+```
+
+The GitHub adapter still requires production-grade HMAC verification before deployment; see `skills/security-review/SKILL.md`.
+
+## Web dashboard
+
+The project includes a local Nord dark-theme dashboard for failure statistics and the latest Pi Durable conversation entries.
+
+Configure one or more projects:
+
+```env
+PI_PROJECTS=/path/to/project-a,/path/to/project-b
+DASHBOARD_PORT=3000
+```
+
+Start it:
+
+```bash
+pnpm run dashboard
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dashboard is bound to localhost by default and does not expose project paths publicly.
+
+## Playwright failure analysis
+
+The failure analyzer supports Playwright JSON reports, JUnit XML, and plain logs. It fingerprints normalized errors, stores bounded evidence, calculates failure percentages, and marks a test flaky when both failed and passed executions are observed.
+
+History is stored locally in `.pi/ci-history.jsonl` and retained for 14 days by default. Configure up to 31 days:
+
+```bash
+CI_HISTORY_RETENTION_DAYS=14
+```
+
+Analyze a downloaded artifact or log:
+
+```bash
+pnpm run analyze ./playwright-report.json --source playwright-json \\
+  --provider gitlab --project 123 --pipeline 456
+```
+
+The stored evidence is limited to 12 KB per record. Keep the original artifact URL and provider metadata with the pipeline event when wiring GitLab/GitHub artifact downloads.
+
+## Jira to Zephyr test cases
+
+Configure the integration:
+
+```env
+JIRA_BASE_URL=https://your-company.atlassian.net
+JIRA_EMAIL=you@example.com
+JIRA_API_TOKEN=...
+# Optional custom Jira field, for example customfield_10042
+JIRA_ACCEPTANCE_CRITERIA_FIELD=customfield_10042
+ZEPHYR_BASE_URL=https://api.zephyrscale.smartbear.com/v2
+ZEPHYR_API_TOKEN=...
+ZEPHYR_PROJECT_KEY=APP
+```
+
+Run an explicit request:
+
+```bash
+pnpm run agent /path/to/project "Create Zephyr test cases from Jira APP-123"
+```
+
+The agent must first read Jira through `get_jira_requirement`. Publishing is rejected unless:
+
+- Jira has explicit acceptance criteria
+- Every test step has an exact evidence quote
+- The evidence exists in Jira, the repository, or approved UI evidence
+- UI actions have repository/UI evidence rather than assumptions
+- The external ID is not already present in Zephyr
+
+Use `TEST_EVIDENCE_UI` for an approved UI evidence corpus when repository evidence is not sufficient. The Zephyr paths are configurable with `ZEPHYR_SEARCH_PATH` and `ZEPHYR_CREATE_PATH` because Zephyr products expose different APIs.

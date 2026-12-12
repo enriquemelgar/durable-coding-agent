@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Durable SDET Dashboard</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="mark">◆</span><strong>Durable SDET</strong><span class="muted"> / Pi observability</span></div>
+    <select id="project"></select>
+  </header>
+  <main class="shell">
+    <section class="hero"><p class="eyebrow">PIPELINE HEALTH</p><h1>Failure intelligence</h1><p class="muted">Recent Playwright failures, grounded evidence, and durable agent conversations.</p></section>
+    <section id="cards" class="cards"></section>
+    <section class="grid">
+      <article class="panel wide"><div class="panel-head"><h2>Failure fingerprints</h2><button id="refresh">Refresh</button></div><div id="failures" class="table-wrap"></div></article>
+      <article class="panel"><div class="panel-head"><h2>Agent conversation</h2><span class="live">LOCAL</span></div><div id="conversation" class="conversation"></div></article>
+    </section>
+  </main>
+  <script>
+    const project = document.querySelector('#project');
+    const cards = document.querySelector('#cards');
+    const failures = document.querySelector('#failures');
+    const conversation = document.querySelector('#conversation');
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+    async function loadProjects() {
+      const data = await fetch('/api/projects').then(r => r.json());
+      project.innerHTML = data.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+      await refresh();
+    }
+    async function refresh() {
+      const query = `?project=${encodeURIComponent(project.value)}`;
+      const data = await fetch('/api/statistics' + query).then(r => r.json());
+      const stats = data.statistics || [];
+      const total = stats.reduce((n, s) => n + s.totalRuns, 0);
+      const failed = stats.reduce((n, s) => n + s.failedRuns, 0);
+      const flaky = stats.filter(s => s.flaky).length;
+      cards.innerHTML = [['Tracked tests', stats.length], ['Recorded runs', total], ['Failures', failed], ['Flaky tests', flaky]].map(([label, value]) => `<div class="card"><span>${label}</span><strong>${value}</strong></div>`).join('');
+      failures.innerHTML = stats.length ? `<table><thead><tr><th>Test</th><th>Failure rate</th><th>Runs</th><th>Last seen</th><th></th></tr></thead><tbody>${stats.map(s => `<tr><td><strong>${esc(s.testName)}</strong><small>${esc(s.fingerprint)}</small></td><td><span class="rate ${s.flaky ? 'warn' : ''}">${s.failurePercentage}%</span></td><td>${s.failedRuns} failed / ${s.totalRuns}</td><td>${new Date(s.lastSeen).toLocaleString()}</td><td>${s.flaky ? '<span class="badge">FLAKY</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No failure history yet.</div>';
+      const convo = await fetch('/api/conversation' + query).then(r => r.json());
+      conversation.innerHTML = convo.conversation?.entries?.length ? convo.conversation.entries.slice(-12).map(e => `<div class="message"><pre>${esc(JSON.stringify(e, null, 2))}</pre></div>`).join('') : '<div class="empty">No conversation entries yet.</div>';
+    }
+    project.addEventListener('change', refresh); document.querySelector('#refresh').addEventListener('click', refresh); loadProjects().catch(e => { failures.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+  </script>
+</body>
+</html>
