@@ -14,6 +14,33 @@ Both the agent and CI watcher load `.env` automatically. `.env` is ignored by Gi
 
 For production, configure the same variables through your deployment platform's secret manager instead of uploading `.env`.
 
+## Chat provider sign-in
+
+Select the provider with `PI_PROVIDER`:
+
+```env
+PI_PROVIDER=openai-codex
+PI_MODEL=gpt-5.6-luna
+```
+
+Supported subscription/OAuth providers:
+
+```env
+# ChatGPT Plus/Pro through Codex OAuth
+PI_PROVIDER=openai-codex
+
+# Anthropic Claude subscription OAuth
+PI_PROVIDER=anthropic
+PI_MODEL=claude-sonnet-4-5
+
+# Radius OAuth or API-key provider
+PI_PROVIDER=radius
+PI_MODEL=<model-from-your-radius-catalog>
+RADIUS_GATEWAY=https://radius.earendil.com
+```
+
+Start the agent or dashboard and complete the browser/device login when prompted. Provider credentials are held by the running process; use a secret manager or persistent credential store for unattended deployments.
+
 ## Run the agent
 
 ```bash
@@ -76,7 +103,9 @@ pnpm run dashboard
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dashboard is bound to localhost by default and does not expose project paths publicly. On first start it asks you to authenticate with ChatGPT OAuth; the server must remain running for chat requests.
 
-The menu separates flaky-test intelligence, Zephyr test-creation analytics by folder, and agent chat. Project state is read from `.pi/ci-history.jsonl`, `.pi/test-creation-history.jsonl`, and `.pi/agent.sqlite`.
+The menu separates flaky-test intelligence, Zephyr test-creation analytics by folder, agent chat, and test repair progress. Project state is read from `.pi/ci-history.jsonl`, `.pi/test-creation-history.jsonl`, `.pi/coverage-history.jsonl`, `.pi/repair-history.jsonl`, and `.pi/agent.sqlite`.
+
+Failed-test repairs use isolated Git worktrees under `.pi/repair-worktrees/`. The source checkout is never used as the repair agent's working directory. Repairs move through triage, analysis, applying fix, running tests, review, and awaiting approval. Pull requests are only created after explicit approval.
 
 ## Playwright failure analysis
 

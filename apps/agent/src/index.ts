@@ -7,7 +7,9 @@ import { resolve } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { radiusProvider } from "@earendil-works/pi-ai/providers/radius";
 
 import {
   AssistantEntry,
@@ -24,10 +26,17 @@ import {
 } from "../../../packages/test-management-integrations/src/index.js";
 
 const context = BACKGROUND_CONTEXT;
-const providerId = "openai-codex";
-const modelId = process.env.PI_MODEL ?? "gpt-5.6-luna";
+const providerId = process.env.PI_PROVIDER ?? "openai-codex";
+const modelId = process.env.PI_MODEL ?? (providerId === "anthropic" ? "claude-sonnet-4-5" : "gpt-5.6-luna");
 
-async function loginWithChatGPT(models: ReturnType<typeof createModels>) {
+function installProvider(models: ReturnType<typeof createModels>) {
+  if (providerId === "anthropic") models.setProvider(anthropicProvider());
+  else if (providerId === "radius") models.setProvider(radiusProvider({ gateway: process.env.RADIUS_GATEWAY }));
+  else if (providerId === "openai-codex") models.setProvider(openaiCodexProvider());
+  else throw new Error(`Unsupported PI_PROVIDER: ${providerId}`);
+}
+
+async function loginWithProvider(models: ReturnType<typeof createModels>) {
   const terminal = createInterface({ input, output });
 
   try {
@@ -144,11 +153,10 @@ async function main() {
     "Inspect this project and report its structure. Fix any obvious issue you find.";
 
   const models = createModels();
-  models.setProvider(openaiCodexProvider());
+  installProvider(models);
 
-  // ChatGPT Pro authentication uses OAuth, not OPENAI_API_KEY.
   if (!(await models.getAuth(providerId))) {
-    await loginWithChatGPT(models);
+    await loginWithProvider(models);
   }
 
   const registry = createRegistry();

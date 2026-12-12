@@ -3,6 +3,7 @@
 ## Required checks
 
 - Credentials are supplied through `.env` locally or a secret manager in production.
+- Provider selection is explicit and limited to configured providers; never accept arbitrary provider IDs from a browser request.
 - OAuth credentials, `.env`, `.env.*`, `auth.json`, private keys, and certificates are not committed.
 - `.pi/` and SQLite files are ignored.
 - Webhook requests have bounded body size.

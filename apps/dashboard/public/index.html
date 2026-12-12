@@ -11,7 +11,7 @@
     <div><span class="mark">◆</span><strong>Durable SDET</strong><span class="muted"> / Pi observability</span></div>
     <select id="project"></select>
   </header>
-  <nav class="nav-tabs"><button class="tab active" data-view="flaky">Flaky tests</button><button class="tab" data-view="creation">Test creation</button><button class="tab" data-view="conversation">Agent chat</button></nav>
+  <nav class="nav-tabs"><button class="tab active" data-view="flaky">Flaky tests</button><button class="tab" data-view="creation">Test creation</button><button class="tab" data-view="conversation">Agent chat</button><button class="tab" data-view="repairs">Test repairs</button></nav>
   <main class="shell">
     <section class="hero"><p class="eyebrow">SDET CONTROL ROOM</p><h1 id="page-title">Flaky test intelligence</h1><p id="page-subtitle" class="muted">Recent Playwright failures, grounded evidence, and durable agent conversations.</p></section>
     <section id="flaky-view" class="view">
@@ -22,6 +22,9 @@
       <section id="creation-cards" class="cards"></section>
       <article class="panel"><div class="panel-head"><h2>Zephyr tests by folder</h2></div><div id="creation-stats" class="table-wrap"></div></article>
       <article class="panel progress-panel"><div class="panel-head"><h2>Automation coverage and progress</h2></div><div id="coverage-stats" class="table-wrap"></div></article>
+    </section>
+    <section id="repairs-view" class="view hidden">
+      <article class="panel"><div class="panel-head"><h2>Repair progress</h2><button id="refresh-repairs">Refresh</button></div><div id="repairs" class="repair-list"></div></article>
     </section>
     <section id="conversation-view" class="view hidden">
       <article class="panel"><div class="panel-head"><h2>Agent conversation</h2><span class="live">LOCAL</span></div><div id="conversation" class="conversation"></div><form id="chat-form" class="chat-form"><textarea id="chat-message" placeholder="Ask the durable agent about this project..."></textarea><button type="submit">Send to agent</button></form></article>
@@ -35,6 +38,7 @@
     const creationCards = document.querySelector('#creation-cards');
     const creationStats = document.querySelector('#creation-stats');
     const coverageStats = document.querySelector('#coverage-stats');
+    const repairs = document.querySelector('#repairs');
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
     const textFrom = content => Array.isArray(content) ? content.filter(item => item?.type === 'text').map(item => item.text).join('') : typeof content === 'string' ? content : '';
     function renderConversation(entries) {
@@ -72,10 +76,14 @@
       const coverage = await fetch('/api/coverage-statistics' + query).then(r => r.json());
       const coverageData = coverage.statistics || { totalTestCases: 0, automatedTestCases: 0, automationPercentage: 0, byKind: [], tasks: [] };
       coverageStats.innerHTML = `<div class="coverage-summary"><strong>${coverageData.automatedTestCases} / ${coverageData.totalTestCases}</strong><span>test cases automated (${coverageData.automationPercentage}%)</span></div><div class="coverage-kinds">${coverageData.byKind.map(item => `<span class="coverage-chip"><b>${esc(item.kind)}</b> ${item.count} (${item.percentage}%)</span>`).join('')}</div>${coverageData.tasks.length ? `<h3>Automation tasks</h3><table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Updated</th></tr></thead><tbody>${coverageData.tasks.map(task => `<tr><td>${esc(task.title)}</td><td>${esc(task.kind)}</td><td><span class="status ${esc(task.status)}">${esc(task.status)}</span></td><td>${new Date(task.updatedAt).toLocaleString()}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No automation tasks planned yet.</div>'}`;
+      const repairData = await fetch('/api/repairs' + query).then(r => r.json());
+      repairs.innerHTML = repairData.repairs?.length ? repairData.repairs.map(run => `<div class="repair-card"><div class="repair-top"><strong>${esc(run.testName || run.id)}</strong><span class="status ${esc(run.phase)}">${esc(run.phase.replaceAll('_', ' '))}</span></div><div class="progress-track"><i style="width:${({triage:15,analysis:30,applying_fix:50,running_tests:65,review:80,awaiting_approval:90,pr_created:100,failed:100,rejected:100}[run.phase] || 0)}%"></i></div><p>${esc(run.phaseMessage || 'Working on repair')}</p><small>${esc(run.branchName)} · ${new Date(run.updatedAt).toLocaleString()}</small>${run.phase === 'awaiting_approval' ? `<button class="approve-repair" data-id="${esc(run.id)}">Approve PR creation</button>` : ''}</div>`).join('') : '<div class="empty">No repair runs yet.</div>';
+      repairs.querySelectorAll('.approve-repair').forEach(button => button.addEventListener('click', async () => { button.disabled = true; const result = await fetch(`/api/repairs/${encodeURIComponent(button.dataset.id)}/approve${query}`, { method:'POST' }).then(r => r.json()); if (result.error) alert(result.error); await refresh(); }));
       const convo = await fetch('/api/conversation' + query).then(r => r.json());
       conversation.innerHTML = renderConversation(convo.conversation?.entries);
     }
-    document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(item => item.classList.remove('active')); tab.classList.add('active'); document.querySelectorAll('.view').forEach(view => view.classList.add('hidden')); document.querySelector(`#${tab.dataset.view}-view`).classList.remove('hidden'); document.querySelector('#page-title').textContent = tab.dataset.view === 'flaky' ? 'Flaky test intelligence' : tab.dataset.view === 'creation' ? 'Test creation analytics' : 'Agent conversation'; }));
+    document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(item => item.classList.remove('active')); tab.classList.add('active'); document.querySelectorAll('.view').forEach(view => view.classList.add('hidden')); document.querySelector(`#${tab.dataset.view}-view`).classList.remove('hidden'); document.querySelector('#page-title').textContent = tab.dataset.view === 'flaky' ? 'Flaky test intelligence' : tab.dataset.view === 'creation' ? 'Test creation analytics' : tab.dataset.view === 'repairs' ? 'Test repair progress' : 'Agent conversation'; }));
+    document.querySelector('#refresh-repairs').addEventListener('click', refresh);
     document.querySelector('#chat-form').addEventListener('submit', async event => { event.preventDefault(); const field = document.querySelector('#chat-message'); const message = field.value.trim(); if (!message) return; field.disabled = true; try { const result = await fetch('/api/chat', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({project:project.value,message}) }).then(r => r.json()); if (result.error) throw new Error(result.error); field.value = ''; await refresh(); } catch (e) { alert(e.message); } finally { field.disabled = false; } });
     project.addEventListener('change', refresh); document.querySelector('#refresh').addEventListener('click', refresh); loadProjects().catch(e => { failures.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   </script>
