@@ -44,7 +44,8 @@ export class ZephyrClient implements TestCaseTarget {
             expectedResult: step.expectedResult,
           })),
         },
-        externalId: testCase.externalId,
+          externalId: testCase.externalId,
+        folder: testCase.folder,
       }),
     });
 
@@ -54,6 +55,7 @@ export class ZephyrClient implements TestCaseTarget {
       id: String(created.id ?? created.key),
       url: created.url,
       externalId: testCase.externalId,
+      folder: testCase.folder ?? created.folder?.name ?? created.folder,
     };
   }
 

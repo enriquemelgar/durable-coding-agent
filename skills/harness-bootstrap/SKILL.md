@@ -16,7 +16,8 @@ Create a minimal, durable Pi coding agent that can be reproduced in another repo
 8. Resume the harness before accepting new work.
 9. Use stable `requestId` values for retries and webhook deliveries.
 10. Load local credentials with `dotenv` from `.env`; use a secret manager in production.
-11. Keep runtime state, credentials, and logs out of Git.
+11. Add a localhost-only dashboard when users need statistics and conversation access.
+12. Keep runtime state, credentials, and logs out of Git.
 
 ## Acceptance checks
 
@@ -24,3 +25,5 @@ Create a minimal, durable Pi coding agent that can be reproduced in another repo
 - The agent can read, edit, and test a sample repository.
 - Killing the process during a run and restarting resumes the run.
 - A second project gets an independent SQLite state file.
+- The dashboard project allowlist selects the correct database and working directory.
+- Conversation tool steps are collapsed while final answers remain visible.

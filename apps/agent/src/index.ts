@@ -106,6 +106,7 @@ async function runProject(
           "Read AGENTS.md and the relevant files in skills/ before acting. " +
           "Use the coding tools, explain important changes, and run relevant tests. " +
           "For test cases, read Jira first, ground every step in exact evidence, and never invent UI controls. " +
+          "Use plan_test_coverage after drafting cases to classify unit, API, integration, E2E, or manual coverage and record automation tasks. " +
           "Use publish_zephyr_test_cases only after validation passes.",
       },
     });

@@ -10,5 +10,6 @@ These skills describe the operating procedures expected from a durable SDET codi
 - `test-and-verify`: validate changes before reporting success
 - `security-review`: protect credentials, webhook endpoints, and project state
 - `test-case-generation`: create grounded Jira-to-Zephyr test cases without invented behavior
+- `dashboard`: provide project-isolated statistics and a concise expandable agent chat UI
 
 A new harness should load these documents into its system instructions or expose them through a project-context extension.

@@ -1,20 +1,28 @@
 import "dotenv/config";
 
-import { createServer } from "node:http";
+import { createInterface } from "node:readline/promises";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { stdin as input, stdout as output } from "node:process";
 import { readFile } from "node:fs/promises";
 import { dirname, extname, resolve } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import {
+  AssistantEntry,
+  createRegistry,
+  Harness,
+} from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 import { TestHistory } from "../../../packages/test-analysis/src/index.js";
+import { CoverageHistory, TestCreationHistory } from "../../../packages/test-management-core/src/index.js";
 
 const context = BACKGROUND_CONTEXT;
+const providerId = "openai-codex";
 const port = Number(process.env.DASHBOARD_PORT ?? 3000);
 const publicDir = resolve(dirname(new URL(import.meta.url).pathname), "../public");
 const projects = (process.env.PI_PROJECTS ?? process.env.PI_PROJECT ?? process.cwd())
@@ -22,26 +30,60 @@ const projects = (process.env.PI_PROJECTS ?? process.env.PI_PROJECT ?? process.c
   .map((project) => resolve(project.trim()))
   .filter(Boolean);
 
+const models = createModels();
+models.setProvider(openaiCodexProvider());
+const registry = createRegistry();
+registry.install(CodingTools);
+
 function projectFor(value: string | null): string {
   const project = resolve(value ?? projects[0]);
   if (!projects.includes(project)) throw new Error("Project is not configured");
   return project;
 }
 
-async function conversationView(projectDir: string) {
-  const models = createModels();
-  models.setProvider(openaiCodexProvider());
-  const registry = createRegistry();
-  registry.install(CodingTools);
+async function loginWithChatGPT() {
+  const terminal = createInterface({ input, output });
+  try {
+    await models.login(providerId, "oauth", {
+      prompt: async (request: any) => {
+        if (request.type === "select") {
+          console.log(request.options.map((option: any, i: number) => `${i + 1}. ${option.label}`).join("\n"));
+          const answer = await terminal.question("Select an option: ");
+          return request.options[Number(answer) - 1]?.id ?? answer;
+        }
+        return terminal.question(`${request.message}: `);
+      },
+      notify: (event: any) => {
+        if (event.type === "auth_url") console.log(`\nOpen this URL in your browser:\n${event.url}\n`);
+        if (event.type === "info" || event.type === "progress") console.log(event.message);
+        if (event.type === "device_code") console.log(`Open ${event.verificationUri} and enter ${event.userCode}`);
+      },
+    });
+  } finally {
+    terminal.close();
+  }
+}
+
+async function openProject(projectDir: string) {
   const storage = await openNodeSqliteStorage(resolve(projectDir, ".pi", "agent.sqlite"));
   const harness = await Harness.open(
     storage,
     { models, registry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? projectDir }) },
     context,
   );
+  const root = await harness.root(context, {
+    agent: {
+      model: { provider: providerId, modelId: process.env.PI_MODEL ?? "gpt-5.6-luna" },
+      cwd: projectDir,
+      instructions: "You are a careful SDET coding agent. Read AGENTS.md and relevant skills before acting. Ground claims in repository evidence.",
+    },
+  });
+  return { harness, root };
+}
 
+async function conversationView(projectDir: string) {
+  const { harness, root } = await openProject(projectDir);
   try {
-    const root = await harness.root(context);
     const watch = await root.watch(context);
     const value = watch.value;
     await watch.stop();
@@ -51,7 +93,40 @@ async function conversationView(projectDir: string) {
   }
 }
 
-async function json(response: import("node:http").ServerResponse, value: unknown, status = 200) {
+async function chat(projectDir: string, message: string) {
+  const { harness, root } = await openProject(projectDir);
+  try {
+    harness.resume();
+    const submission = await root.submit({
+      type: "input",
+      content: message,
+      requestId: `dashboard:${projectDir}:${Date.now()}`,
+    }, context);
+    const result = await submission.wait(context);
+    if (result.status !== "done" || result.type !== "input") {
+      throw new Error(`Agent did not finish: ${JSON.stringify(result)}`);
+    }
+    const answer = await root.commit((tx) => tx.entry(AssistantEntry, result.answer), context);
+    return answer?.model?.[0] ?? answer;
+  } finally {
+    await harness.close(context);
+  }
+}
+
+function readBody(request: IncomingMessage): Promise<string> {
+  return new Promise((resolveBody, reject) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => {
+      body += chunk;
+      if (body.length > 100_000) reject(new Error("Request body is too large"));
+    });
+    request.on("end", () => resolveBody(body));
+    request.on("error", reject);
+  });
+}
+
+async function json(response: ServerResponse, value: unknown, status = 200) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(value));
 }
@@ -63,17 +138,34 @@ const server = createServer(async (request, response) => {
       await json(response, { projects: projects.map((path) => ({ id: path, name: path.split("/").pop(), path })) });
       return;
     }
-
     if (url.pathname === "/api/statistics") {
       const project = projectFor(url.searchParams.get("project"));
       const history = new TestHistory(resolve(project, ".pi", "ci-history.jsonl"));
       await json(response, { project, statistics: await history.statistics() });
       return;
     }
-
+    if (url.pathname === "/api/test-creation-statistics") {
+      const project = projectFor(url.searchParams.get("project"));
+      const history = new TestCreationHistory(resolve(project, ".pi", "test-creation-history.jsonl"));
+      await json(response, { project, statistics: await history.statistics() });
+      return;
+    }
+    if (url.pathname === "/api/coverage-statistics") {
+      const project = projectFor(url.searchParams.get("project"));
+      const history = new CoverageHistory(resolve(project, ".pi", "coverage-history.jsonl"));
+      await json(response, { project, statistics: await history.statistics() });
+      return;
+    }
     if (url.pathname === "/api/conversation") {
       const project = projectFor(url.searchParams.get("project"));
       await json(response, { project, conversation: await conversationView(project) });
+      return;
+    }
+    if (url.pathname === "/api/chat" && request.method === "POST") {
+      const body = JSON.parse(await readBody(request)) as { project?: string; message?: string };
+      if (!body.message?.trim()) return json(response, { error: "message is required" }, 400);
+      const answer = await chat(projectFor(body.project ?? null), body.message.trim());
+      await json(response, { answer });
       return;
     }
 
@@ -87,6 +179,14 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, "127.0.0.1", () => {
-  console.log(`Dashboard available at http://127.0.0.1:${port}`);
+async function main() {
+  if (!(await models.getAuth(providerId))) await loginWithChatGPT();
+  server.listen(port, "127.0.0.1", () => {
+    console.log(`Dashboard available at http://127.0.0.1:${port}`);
+  });
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.stack ?? error.message : error);
+  process.exitCode = 1;
 });

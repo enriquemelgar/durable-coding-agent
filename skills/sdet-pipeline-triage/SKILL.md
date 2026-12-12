@@ -22,3 +22,6 @@ Investigate a normalized `PipelineEvent` and produce a reproducible diagnosis an
 - Never expose CI tokens in model output, logs, artifacts, or commits.
 - Do not modify production configuration as part of ordinary failure triage.
 - Use `pipeline:<provider>:<event-id>` as the durable request identity.
+- Store bounded evidence and statistics under the selected project's `.pi` directory.
+- Retain history for 14 days by default, never more than 31 days.
+- Surface failure fingerprints and agent progress in the dashboard.

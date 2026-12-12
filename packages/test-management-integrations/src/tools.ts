@@ -5,7 +5,11 @@ import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 
 import {
+  CoverageHistory,
+  TestCreationHistory,
+  suggestCoverage,
   validateTestCases,
+  type AutomationTask,
   type RequirementSource,
   type TestCaseDraft,
   type TestCaseTarget,
@@ -33,6 +37,36 @@ export function createTestManagementExtension(
       return {
         output: [{ type: "text" as const, text: JSON.stringify(requirement, null, 2) }],
       };
+    },
+  });
+
+  const planTestCoverage = defineTool({
+    name: "plan_test_coverage",
+    description:
+      "Judge each Jira-derived test case as unit, API, integration, E2E, or manual and record automation tasks. " +
+      "Use exact evidence and never invent an interface.",
+    parameters: obj({ issueKey: str(), draftsJson: str(), tasksJson: str() }),
+    replay: "safe" as const,
+    async execute(args: { issueKey: string; draftsJson: string; tasksJson: string }) {
+      const requirement = await jira.getRequirement(args.issueKey);
+      const drafts = JSON.parse(args.draftsJson) as TestCaseDraft[];
+      const suggestions = drafts.map((draft) => suggestCoverage(requirement, draft));
+      let tasks: AutomationTask[] = [];
+      if (args.tasksJson.trim()) tasks = JSON.parse(args.tasksJson) as AutomationTask[];
+      const now = new Date().toISOString();
+      const plan = {
+        id: `jira:${args.issueKey}:coverage`,
+        sourceRequirementId: requirement.externalId,
+        testCaseExternalIds: drafts.map((draft) => draft.externalId),
+        recommendations: suggestions,
+        tasks: tasks.map((task) => ({ ...task, updatedAt: task.updatedAt || now })),
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (options.repositoryRoot) {
+        await new CoverageHistory(`${options.repositoryRoot}/.pi/coverage-history.jsonl`).record(plan);
+      }
+      return { output: [{ type: "text" as const, text: JSON.stringify(plan, null, 2) }] };
     },
   });
 
@@ -92,9 +126,27 @@ export function createTestManagementExtension(
       }
 
       const created = [];
+      const newlyCreated = [];
       for (const draft of drafts) {
         const existing = await zephyr.findByExternalId(draft.externalId);
-        created.push(existing ?? await zephyr.createTestCase(draft));
+        if (existing) {
+          created.push(existing);
+        } else {
+          const item = await zephyr.createTestCase(draft);
+          created.push(item);
+          newlyCreated.push({ draft, item });
+        }
+      }
+
+      if (options.repositoryRoot && newlyCreated.length) {
+        const history = new TestCreationHistory(`${options.repositoryRoot}/.pi/test-creation-history.jsonl`);
+        await history.record(newlyCreated.map(({ draft, item }) => ({
+          externalId: draft.externalId,
+          testCaseId: item.id,
+          folder: item.folder ?? draft.folder ?? "Uncategorized",
+          sourceRequirementId: draft.sourceRequirementId,
+          createdAt: new Date().toISOString(),
+        })));
       }
 
       return {
@@ -105,7 +157,7 @@ export function createTestManagementExtension(
 
   return defineExtension({
     name: "test-management",
-    tools: [getRequirement, publishTestCases],
+    tools: [getRequirement, planTestCoverage, publishTestCases],
   });
 }
 
