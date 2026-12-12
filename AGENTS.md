@@ -11,6 +11,8 @@ Before changing behavior, read the relevant skill in `skills/`:
 - Security: `skills/security-review/SKILL.md`
 - Test cases: `skills/test-case-generation/SKILL.md`
 - Dashboard and chat UI: `skills/dashboard/SKILL.md`
+- Safe failed-test repairs: `skills/test-repair/SKILL.md`
+- Provider authentication: `skills/provider-auth/SKILL.md`
 
 The agent must preserve project isolation: each target project has its own `.pi/agent.sqlite` state. Never commit runtime state, credentials, CI logs, or generated dependencies.
 

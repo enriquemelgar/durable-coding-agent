@@ -8,7 +8,9 @@ import { dirname, extname, resolve } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { radiusProvider } from "@earendil-works/pi-ai/providers/radius";
 import {
   AssistantEntry,
   createRegistry,
@@ -20,9 +22,10 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 
 import { TestHistory } from "../../../packages/test-analysis/src/index.js";
 import { CoverageHistory, TestCreationHistory } from "../../../packages/test-management-core/src/index.js";
+import { RepairController, RepairHistory } from "../../../packages/repair-workflow/src/index.js";
 
 const context = BACKGROUND_CONTEXT;
-const providerId = "openai-codex";
+const providerId = process.env.PI_PROVIDER ?? "openai-codex";
 const port = Number(process.env.DASHBOARD_PORT ?? 3000);
 const publicDir = resolve(dirname(new URL(import.meta.url).pathname), "../public");
 const projects = (process.env.PI_PROJECTS ?? process.env.PI_PROJECT ?? process.cwd())
@@ -31,7 +34,10 @@ const projects = (process.env.PI_PROJECTS ?? process.env.PI_PROJECT ?? process.c
   .filter(Boolean);
 
 const models = createModels();
-models.setProvider(openaiCodexProvider());
+if (providerId === "anthropic") models.setProvider(anthropicProvider());
+else if (providerId === "radius") models.setProvider(radiusProvider({ gateway: process.env.RADIUS_GATEWAY }));
+else if (providerId === "openai-codex") models.setProvider(openaiCodexProvider());
+else throw new Error(`Unsupported PI_PROVIDER: ${providerId}`);
 const registry = createRegistry();
 registry.install(CodingTools);
 
@@ -41,7 +47,7 @@ function projectFor(value: string | null): string {
   return project;
 }
 
-async function loginWithChatGPT() {
+async function loginWithProvider() {
   const terminal = createInterface({ input, output });
   try {
     await models.login(providerId, "oauth", {
@@ -73,7 +79,7 @@ async function openProject(projectDir: string) {
   );
   const root = await harness.root(context, {
     agent: {
-      model: { provider: providerId, modelId: process.env.PI_MODEL ?? "gpt-5.6-luna" },
+      model: { provider: providerId, modelId: process.env.PI_MODEL ?? (providerId === "anthropic" ? "claude-sonnet-4-5" : "gpt-5.6-luna") },
       cwd: projectDir,
       instructions: "You are a careful SDET coding agent. Read AGENTS.md and relevant skills before acting. Ground claims in repository evidence.",
     },
@@ -156,6 +162,20 @@ const server = createServer(async (request, response) => {
       await json(response, { project, statistics: await history.statistics() });
       return;
     }
+    const approval = url.pathname.match(/^\/api\/repairs\/([^/]+)\/approve$/);
+    if (approval && request.method === "POST") {
+      const project = projectFor(url.searchParams.get("project"));
+      const history = new RepairHistory(resolve(project, ".pi", "repair-history.jsonl"));
+      const run = await new RepairController(history).approve(decodeURIComponent(approval[1]));
+      await json(response, { project, repair: run });
+      return;
+    }
+    if (url.pathname === "/api/repairs") {
+      const project = projectFor(url.searchParams.get("project"));
+      const history = new RepairHistory(resolve(project, ".pi", "repair-history.jsonl"));
+      await json(response, { project, repairs: await history.list() });
+      return;
+    }
     if (url.pathname === "/api/conversation") {
       const project = projectFor(url.searchParams.get("project"));
       await json(response, { project, conversation: await conversationView(project) });
@@ -180,7 +200,7 @@ const server = createServer(async (request, response) => {
 });
 
 async function main() {
-  if (!(await models.getAuth(providerId))) await loginWithChatGPT();
+  if (!(await models.getAuth(providerId))) await loginWithProvider();
   server.listen(port, "127.0.0.1", () => {
     console.log(`Dashboard available at http://127.0.0.1:${port}`);
   });
