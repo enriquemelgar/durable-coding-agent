@@ -10,7 +10,7 @@
     "dashboard": "tsx apps/dashboard/src/server.ts",
     "typecheck": "tsc --noEmit --pretty false",
     "build": "tsc --noEmit --pretty false",
-    "test": "echo \"No tests configured yet\""
+    "test": "tsx --test tests/*.test.ts"
   },
   "keywords": [],
   "author": "",

@@ -11,11 +11,23 @@ export type DomainEvent =
   | { type: "pull_request"; id: string; repairId?: string; repository: string; number: number; status: string; checks?: string; url?: string; updatedAt: string };
 
 export class DurableDomainStore {
+  private writeQueue = Promise.resolve();
+  private knownKeys?: Set<string>;
+
   constructor(private readonly filePath: string) {}
 
+  private key(event: DomainEvent): string { return `${event.type}:${event.id}`; }
+
   async append(event: DomainEvent): Promise<void> {
-    await mkdir(dirname(this.filePath), { recursive: true });
-    await appendFile(this.filePath, `${JSON.stringify(event)}\n`);
+    this.writeQueue = this.writeQueue.then(async () => {
+      if (!this.knownKeys) this.knownKeys = new Set((await this.list()).map(item => this.key(item)));
+      const key = this.key(event);
+      if (this.knownKeys.has(key)) return;
+      await mkdir(dirname(this.filePath), { recursive: true });
+      await appendFile(this.filePath, `${JSON.stringify(event)}\n`);
+      this.knownKeys.add(key);
+    });
+    return this.writeQueue;
   }
 
   async list(): Promise<DomainEvent[]> {
