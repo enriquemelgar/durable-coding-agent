@@ -261,7 +261,7 @@ const server = createServer(async (request, response) => {
 
     const file = url.pathname === "/" ? "/index.html" : url.pathname;
     const contents = await readFile(resolve(publicDir, `.${file}`));
-    const contentType = extname(file) === ".css" ? "text/css" : "text/html; charset=utf-8";
+    const contentType = extname(file) === ".css" ? "text/css" : extname(file) === ".js" ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8";
     response.writeHead(200, { "content-type": contentType });
     response.end(contents);
   } catch (error) {
