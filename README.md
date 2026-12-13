@@ -116,7 +116,7 @@ GITHUB_WEBHOOK_SECRETS={"org/project":"a-long-random-secret"}
 
 5. Ensure `GITHUB_TOKEN` can read Actions artifacts. For repair PRs it also needs repository contents and pull-request write access.
 
-6. Configure the repository webhook to send `Workflow runs` events to the watcher:
+6. Configure the repository webhook to send `Workflow runs` and `Pull requests` events to the watcher:
 
 ```text
 POST https://your-public-host/webhooks/github
@@ -130,8 +130,7 @@ POST https://your-public-host/webhooks/github
 /path/to/project/.pi/repair-history.jsonl
 ```
 
-The browser project selector will show the new project. Keep each project path unique; never share `.pi/agent.sqlite` between projects.
-
+The browser project selector will show the new project. Keep each project path unique; never share `.pi/agent.sqlite` between projects. The durable domain event ledger is stored in `.pi/domain.jsonl` and links requirements, test cases, automation tasks, executions, failures, repairs, and pull requests. Jira retrieval, Zephyr publishing, coverage planning, CI execution, repair creation, and GitHub pull-request events append to this shared model.
 Configure one or more projects:
 
 ```env

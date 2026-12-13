@@ -14,12 +14,14 @@ import {
   type TestCaseDraft,
   type TestCaseTarget,
 } from "../../test-management-core/src/index.js";
+import { DurableDomainStore } from "../../domain/src/index.js";
 
 const execFileAsync = promisify(execFile);
 
 type TestManagementToolOptions = {
   evidenceCorpus?: Partial<Record<"ui", string>>;
   repositoryRoot?: string;
+  domainStore?: DurableDomainStore;
 };
 
 export function createTestManagementExtension(
@@ -34,6 +36,7 @@ export function createTestManagementExtension(
     replay: "safe" as const,
     async execute(args: { issueKey: string }) {
       const requirement = await jira.getRequirement(args.issueKey);
+      await options.domainStore?.append({ type: "requirement", id: requirement.externalId, source: "jira", title: requirement.title, status: "retrieved" });
       return {
         output: [{ type: "text" as const, text: JSON.stringify(requirement, null, 2) }],
       };
@@ -66,6 +69,7 @@ export function createTestManagementExtension(
       if (options.repositoryRoot) {
         await new CoverageHistory(`${options.repositoryRoot}/.pi/coverage-history.jsonl`).record(plan);
       }
+      for (const task of plan.tasks) await options.domainStore?.append({ type: "automation_task", id: task.id, testCaseId: task.testCaseExternalIds[0], kind: task.kind, status: task.status, title: task.title });
       return { output: [{ type: "text" as const, text: JSON.stringify(plan, null, 2) }] };
     },
   });
@@ -137,6 +141,8 @@ export function createTestManagementExtension(
           newlyCreated.push({ draft, item });
         }
       }
+
+      for (const item of created) await options.domainStore?.append({ type: "test_case", id: item.id, requirementId: args.issueKey, source: "zephyr", title: item.externalId, externalId: item.externalId, status: "created" });
 
       if (options.repositoryRoot && newlyCreated.length) {
         const history = new TestCreationHistory(`${options.repositoryRoot}/.pi/test-creation-history.jsonl`);

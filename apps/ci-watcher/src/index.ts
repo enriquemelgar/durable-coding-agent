@@ -20,8 +20,8 @@ import { promisify } from "node:util";
 
 import { CiWatcher, type PipelineEvent } from "../../../packages/ci-core/src/index.js";
 import { parsePipelineEvidence, TestHistory } from "../../../packages/test-analysis/src/index.js";
-import { loadProjectConfig, pathIsAllowed } from "../../../packages/project-config/src/index.js";
-import { RepairController, RepairHistory, createRepairBranch, createRepairWorktree } from "../../../packages/repair-workflow/src/index.js";
+import { loadProjectConfig, pathIsAllowed, validateProjectConfig } from "../../../packages/project-config/src/index.js";
+import { DurableDomainStore } from "../../../packages/domain/src/index.js";import { RepairController, RepairHistory, createRepairBranch, createRepairWorktree } from "../../../packages/repair-workflow/src/index.js";
 import {
   GitHubProvider,
   GitLabProvider,
@@ -95,6 +95,7 @@ async function startRepairForFailure(event: PipelineEvent) {
     branchName: workspace.branchName,
   });
   await new RepairController(history).advance(run.id, "analysis", "Failed pipeline detected. Isolated repair worktree is ready for agent analysis.");
+  await new DurableDomainStore(join(sourceRepository, ".pi", "domain.jsonl")).append({ type: "repair", id: run.id, phase: "analysis", branchName: workspace.branchName, updatedAt: new Date().toISOString() });
   console.log(JSON.stringify({ type: "repair_started", repairId, projectId: event.projectId, worktreePath: workspace.path }));
   void executeRepair(run, event).catch((error) => console.error("Automatic repair execution failed", error));
 }
@@ -102,6 +103,9 @@ async function startRepairForFailure(event: PipelineEvent) {
 async function executeRepair(run: any, event: PipelineEvent) {
   const history = new RepairHistory(join(run.sourceRepository, ".pi", "repair-history.jsonl"));
   const projectConfig = await loadProjectConfig(run.sourceRepository);
+  const configErrors = validateProjectConfig(projectConfig);
+  const domain = new DurableDomainStore(join(run.sourceRepository, ".pi", "domain.jsonl"));
+  if (configErrors.length) { await new RepairController(new RepairHistory(join(run.sourceRepository, ".pi", "repair-history.jsonl"))).advance(run.id, "failed", `Invalid project configuration: ${configErrors.join("; ")}`); return; }
   const controller = new RepairController(history);
   const testHistory = new TestHistory(join(run.sourceRepository, ".pi", "ci-history.jsonl"));
   const related = (await testHistory.statistics()).find((item) => item.lastOutcome === "failed") ?? (await testHistory.statistics())[0];
@@ -149,8 +153,7 @@ async function executeRepair(run: any, event: PipelineEvent) {
     }
     await controller.advance(run.id, "review", "Repair diff produced and verification passed; review is required.", details);
     await controller.advance(run.id, "awaiting_approval", "Repair is ready for approval before branch push and PR creation.", details);
-  } finally { await harness.close(context); }
-}
+  } finally { await harness.close(context); }}
 
 async function ingestGitHubArtifact(event: PipelineEvent) {
   if (event.status !== "passed" && event.status !== "failed") return;
@@ -183,6 +186,10 @@ async function ingestGitHubArtifact(event: PipelineEvent) {
     const evidence = { provider: "github" as const, projectId: event.projectId, pipelineId: event.pipelineId, occurredAt: event.occurredAt, source: "playwright-json" as const, testType: "playwright" as const, artifactName: artifact.name, text: report };
     const records = parsePipelineEvidence(evidence);
     await new TestHistory(join(projectPath, ".pi", "ci-history.jsonl")).record(records);
+    const domain = new DurableDomainStore(join(projectPath, ".pi", "domain.jsonl"));
+    for (const record of records) {
+      await domain.append({ type: "failure", id: record.id, fingerprint: record.fingerprint, testName: record.testName, message: record.errorMessage, occurredAt: record.recordedAt });
+    }
     console.log(JSON.stringify({ type: "artifact_ingested", projectId: event.projectId, pipelineId: event.pipelineId, records: records.length }));
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -191,6 +198,15 @@ async function ingestGitHubArtifact(event: PipelineEvent) {
 
 async function notifyAgent(event: PipelineEvent) {
   console.log(JSON.stringify({ type: "pipeline_event", event }));
+  const domain = githubProjectPaths[event.projectId] ? new DurableDomainStore(join(githubProjectPaths[event.projectId], ".pi", "domain.jsonl")) : undefined;
+  if (domain) {
+    if ((event.raw as any)?.durableEvent === "pull_request") {
+      const pull = (event.raw as any).pull_request;
+      await domain.append({ type: "pull_request", id: event.id, repository: event.projectId, number: pull.number, status: event.status, url: event.url, updatedAt: event.occurredAt });
+    } else {
+      await domain.append({ type: "execution", id: event.id, provider: event.provider, pipelineId: event.pipelineId, status: event.status, occurredAt: event.occurredAt, url: event.url });
+    }
+  }
   if (event.provider === "github" && event.status !== "running") {
     try { await ingestGitHubArtifact(event); } catch (error) { console.error("GitHub artifact ingestion failed", error); }
   }
