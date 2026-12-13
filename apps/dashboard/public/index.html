@@ -11,7 +11,7 @@
     <div><span class="mark">◆</span><strong>Durable SDET</strong><span class="muted"> / Pi observability</span></div>
     <select id="project"></select>
   </header>
-  <nav class="nav-tabs"><button class="tab active" data-view="flaky">Flaky tests</button><button class="tab" data-view="creation">Test creation</button><button class="tab" data-view="conversation">Agent chat</button><button class="tab" data-view="repairs">Test repairs</button></nav>
+  <nav class="nav-tabs"><button class="tab active" data-view="flaky">Flaky tests</button><button class="tab" data-view="creation">Test creation</button><button class="tab" data-view="conversation">Agent chat</button><button class="tab" data-view="repairs">Test repairs</button><button class="tab" data-view="onboarding">Add project</button></nav>
   <main class="shell">
     <section class="hero"><p class="eyebrow">SDET CONTROL ROOM</p><h1 id="page-title">Flaky test intelligence</h1><p id="page-subtitle" class="muted">Recent Playwright failures, grounded evidence, and durable agent conversations.</p></section>
     <section id="flaky-view" class="view">
@@ -26,6 +26,19 @@
     <section id="repairs-view" class="view hidden">
       <div class="repair-layout"><article class="panel"><div class="panel-head"><h2>Repair progress</h2><button id="refresh-repairs">Refresh</button></div><div id="repairs" class="repair-list"></div></article><aside class="panel repair-detail"><div class="panel-head"><h2>Repair diagnostic</h2></div><div id="repair-detail-content" class="empty">Select a repair to inspect its diagnostic.</div></aside></div>
     </section>
+    <section id="onboarding-view" class="view hidden">
+      <article class="panel onboarding"><div class="panel-head"><h2>Add a project to Pi Durable</h2><span class="live">GUIDE</span></div><p class="muted">Projects are isolated by their absolute path and each receives its own durable state.</p><ol><li>Clone the repository on the same machine as the dashboard and watcher.</li><li>Add its absolute path to <code>PI_PROJECTS</code> in <code>.env</code>, separated by commas.</li><li>Create <code>&lt;project&gt;/.pi/project.yml</code> with the framework, test command, report path, and repair policy.</li><li>For GitHub, add a <code>GITHUB_PROJECT_PATHS</code> entry mapping <code>owner/repository</code> to the local path.</li><li>Add the matching repository webhook secret to <code>GITHUB_WEBHOOK_SECRETS</code>.</li><li>Configure the GitHub webhook for <code>Workflow runs</code> at <code>/webhooks/github</code>.</li><li>Restart the dashboard and watcher, then select the project above.</li></ol><h3>Project configuration example</h3><pre>name: my-project
+repository: owner/my-project
+testFramework: playwright
+testCommand: npm test
+report:
+  type: playwright-json
+  path: playwright-report.json
+repair:
+  enabled: true
+  requireApproval: true
+  allowedPaths:
+    - tests/**</pre><h3>State created automatically</h3><ul><li><code>.pi/agent.sqlite</code> — durable conversation state</li><li><code>.pi/ci-history.jsonl</code> — test execution history</li><li><code>.pi/repair-history.jsonl</code> — repair lifecycle</li><li><code>.pi/repair-worktrees/</code> — isolated repair worktrees</li></ul><p class="muted">Never share a project SQLite file between repositories. Keep credentials in the durable-agent <code>.env</code>, never in Git.</p></article>    </section>
     <section id="conversation-view" class="view hidden">
       <article class="panel"><div class="panel-head"><h2>Agent conversation</h2><span class="live">LOCAL</span></div><div id="chat-progress" class="chat-progress hidden"><div class="progress-label"><strong id="chat-progress-title">Working</strong><span id="chat-progress-percent">0%</span></div><div class="progress-track"><i id="chat-progress-bar"></i></div><ol id="chat-steps" class="chat-steps"></ol></div><div id="conversation" class="conversation"></div><form id="chat-form" class="chat-form"><textarea id="chat-message" placeholder="Ask the durable agent about this project..."></textarea><button type="submit">Send to agent</button></form></article>
     </section>
@@ -106,7 +119,7 @@
       const convo = await fetch('/api/conversation' + query).then(r => r.json());
       conversation.innerHTML = renderConversation(convo.conversation?.entries);
     }
-    document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(item => item.classList.remove('active')); tab.classList.add('active'); document.querySelectorAll('.view').forEach(view => view.classList.add('hidden')); document.querySelector(`#${tab.dataset.view}-view`).classList.remove('hidden'); document.querySelector('#page-title').textContent = tab.dataset.view === 'flaky' ? 'Flaky test intelligence' : tab.dataset.view === 'creation' ? 'Test creation analytics' : tab.dataset.view === 'repairs' ? 'Test repair progress' : 'Agent conversation'; }));
+    document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(item => item.classList.remove('active')); tab.classList.add('active'); document.querySelectorAll('.view').forEach(view => view.classList.add('hidden')); document.querySelector(`#${tab.dataset.view}-view`).classList.remove('hidden'); document.querySelector('#page-title').textContent = tab.dataset.view === 'flaky' ? 'Flaky test intelligence' : tab.dataset.view === 'creation' ? 'Test creation analytics' : tab.dataset.view === 'repairs' ? 'Test repair progress' : tab.dataset.view === 'onboarding' ? 'Add a project' : 'Agent conversation'; }));
     document.querySelector('#refresh-repairs').addEventListener('click', refresh);
     const chatProgressState = { queued: ['Queued for Pi Durable'], opening: ['Opening project session'], thinking: ['Analyzing request', 'Using tools and repository evidence'], finalizing: ['Preparing response'], done: ['Response ready'], failed: ['Request failed'] };
     function renderChatProgress(job) { const order = ['queued','opening','thinking','finalizing','done']; const index = Math.max(0, order.indexOf(job.phase)); const percent = job.phase === 'done' ? 100 : job.phase === 'failed' ? 100 : Math.min(95, [8, 24, 62, 86][index] || 8); chatProgress.classList.remove('hidden'); chatProgressTitle.textContent = job.message; chatProgressPercent.textContent = `${percent}%`; chatProgressBar.style.width = `${percent}%`; chatSteps.innerHTML = (chatProgressState[job.phase] || []).map((step, i) => `<li class="${i === 0 ? 'current' : ''}">${esc(step)}</li>`).join(''); }

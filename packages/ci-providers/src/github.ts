@@ -56,23 +56,19 @@ export class GitHubProvider implements CiProvider {
   }
 
   async parseWebhook(headers: Record<string, string | undefined>, body: string): Promise<PipelineEvent | null> {
-    if (headers["x-github-event"] !== "workflow_run") return null;
+    const eventName = headers["x-github-event"];
     const payload = JSON.parse(body) as any;
+    const repository = payload.repository?.full_name ?? String(payload.repository?.id ?? "unknown");
+    if (eventName === "pull_request") {
+      const pull = payload.pull_request;
+      if (!pull) return null;
+      const action = payload.action;
+      const pullStatus = action === "closed" ? (pull.merged ? "passed" : "canceled") : "running";
+      return { id: `github:pr:${pull.number}:${pull.updated_at ?? action}`, provider: "github", projectId: repository, projectUrl: payload.repository?.html_url, pipelineId: `pr-${pull.number}`, commitSha: pull.head?.sha, branch: pull.head?.ref, status: pullStatus, occurredAt: pull.updated_at ?? new Date().toISOString(), url: pull.html_url, raw: { ...payload, durableEvent: "pull_request" } };
+    }
+    if (eventName !== "workflow_run") return null;
     const run = payload.workflow_run;
     if (!run) return null;
-
-    return {
-      id: `github:${run.id}:${run.updated_at ?? run.status}`,
-      provider: "github",
-      projectId: payload.repository?.full_name ?? String(payload.repository?.id ?? "unknown"),
-      projectUrl: payload.repository?.html_url,
-      pipelineId: String(run.id),
-      commitSha: run.head_sha,
-      branch: run.head_branch,
-      status: status(run.conclusion, run.status),
-      occurredAt: run.updated_at ?? new Date().toISOString(),
-      url: run.html_url,
-      raw: payload,
-    };
+    return { id: `github:${run.id}:${run.updated_at ?? run.status}`, provider: "github", projectId: repository, projectUrl: payload.repository?.html_url, pipelineId: String(run.id), commitSha: run.head_sha, branch: run.head_branch, status: status(run.conclusion, run.status), occurredAt: run.updated_at ?? new Date().toISOString(), url: run.html_url, raw: payload };
   }
 }

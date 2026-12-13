@@ -17,6 +17,7 @@ Create a minimal, durable Pi coding agent that can be reproduced in another repo
 9. Use stable `requestId` values for retries and webhook deliveries.
 10. Load local credentials with `dotenv` from `.env`; use a secret manager in production.
 11. Add a localhost-only dashboard when users need statistics and conversation access.
+12. Define `.pi/project.yml` for each target with the test command, report format, and repair allowed paths; validate it before execution.
 12. Keep runtime state, credentials, and logs out of Git.
 
 ## Acceptance checks

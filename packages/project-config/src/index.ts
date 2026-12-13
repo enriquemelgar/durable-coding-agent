@@ -21,6 +21,15 @@ const defaults = (root: string): ProjectConfig => ({
   requireRepairApproval: true,
 });
 
+export function validateProjectConfig(config: ProjectConfig): string[] {
+  const errors: string[] = [];
+  if (!config.name.trim()) errors.push("name is required");
+  if (!config.testCommand.trim()) errors.push("testCommand is required");
+  if (!config.repairAllowedPaths.length) errors.push("repair.allowedPaths must contain at least one path");
+  if (config.repairEnabled && !config.requireRepairApproval) errors.push("repair.requireApproval must remain true for safe repairs");
+  return errors;
+}
+
 export async function loadProjectConfig(root: string): Promise<ProjectConfig> {
   const config = defaults(root);
   const path = resolve(root, ".pi", "project.yml");
