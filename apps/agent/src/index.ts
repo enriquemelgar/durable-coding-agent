@@ -20,7 +20,8 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { loadProjectConfig, validateProjectConfig } from "../../../packages/project-config/src/index.js";
-import { DurableDomainStore } from "../../../packages/domain/src/index.js";import {
+import { DurableDomainStore } from "../../../packages/domain/src/index.js";
+import {
   createTestManagementExtension,
   JiraClient,
   ZephyrClient,
@@ -82,6 +83,7 @@ async function runProject(
   const projectConfig = await loadProjectConfig(projectDir);
   const configErrors = validateProjectConfig(projectConfig);
   if (configErrors.length) throw new Error(`Invalid .pi/project.yml: ${configErrors.join("; ")}`);
+
   if (!projectInfo.isDirectory()) {
     throw new Error(`Project path is not a directory: ${projectDir}`);
   }

@@ -26,11 +26,14 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { TestHistory } from "../../../packages/test-analysis/src/index.js";
 import { CoverageHistory, TestCreationHistory } from "../../../packages/test-management-core/src/index.js";
 import { RepairController, RepairHistory } from "../../../packages/repair-workflow/src/index.js";
+import { appendFile, mkdir } from "node:fs/promises";
+import { loadProjectConfig, evaluateQualityGates } from "../../../packages/project-config/src/index.js";
 
 const context = BACKGROUND_CONTEXT;
 const execFileAsync = promisify(execFile);
 const providerId = process.env.PI_PROVIDER ?? "openai-codex";
 const port = Number(process.env.DASHBOARD_PORT ?? 3000);
+const dashboardToken = process.env.DASHBOARD_TOKEN;
 const publicDir = resolve(dirname(new URL(import.meta.url).pathname), "../public");
 const projects = (process.env.PI_PROJECTS ?? process.env.PI_PROJECT ?? process.cwd())
   .split(",")
@@ -157,6 +160,11 @@ function readBody(request: IncomingMessage): Promise<string> {
   });
 }
 
+async function audit(project: string, action: string, details: unknown) {
+  await mkdir(resolve(project, ".pi"), { recursive: true });
+  await appendFile(resolve(project, ".pi", "audit.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), action, details })}\n`);
+}
+
 async function json(response: ServerResponse, value: unknown, status = 200) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(value));
@@ -165,6 +173,10 @@ async function json(response: ServerResponse, value: unknown, status = 200) {
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+    if (dashboardToken && url.pathname.startsWith("/api/") && request.headers.authorization !== `Bearer ${dashboardToken}`) {
+      await json(response, { error: "Dashboard authentication required" }, 401);
+      return;
+    }
     if (url.pathname === "/api/projects") {
       await json(response, { projects: projects.map((path) => ({ id: path, name: path.split("/").pop(), path })) });
       return;
@@ -179,7 +191,8 @@ const server = createServer(async (request, response) => {
       if (health === "passing") statistics = statistics.filter((item) => item.lastOutcome === "passed");
       if (health === "failed") statistics = statistics.filter((item) => item.lastOutcome === "failed");
       if (health === "flaky") statistics = statistics.filter((item) => item.flaky);
-      await json(response, { project, statistics });
+      const config = await loadProjectConfig(project);
+      await json(response, { project, statistics, qualityGates: evaluateQualityGates(config, statistics) });
       return;
     }
     if (url.pathname === "/api/test-creation-statistics") {
@@ -200,10 +213,10 @@ const server = createServer(async (request, response) => {
       const history = new RepairHistory(resolve(project, ".pi", "repair-history.jsonl"));
       const controller = new RepairController(history);
       const run = await controller.approve(decodeURIComponent(approval[1]));
+      await audit(project, "repair.approval", { repairId: run.id });
       const published = await publishApprovedRepair(run);
       const updated = await controller.advance(run.id, "pr_created", `Pull request created: ${published.html_url}`);
-      await json(response, { project, repair: { ...updated, pullRequestUrl: published.html_url } });
-      return;
+      await json(response, { project, repair: { ...updated, pullRequestUrl: published.html_url } });      return;
     }
     if (url.pathname === "/api/repairs") {
       const project = projectFor(url.searchParams.get("project"));
@@ -237,7 +250,9 @@ const server = createServer(async (request, response) => {
       const id = `chat:${Date.now()}:${Math.random().toString(36).slice(2)}`;
       const job: ChatJob = { id, phase: "queued", message: "Queued for Pi Durable", updatedAt: new Date().toISOString() };
       chatJobs.set(id, job);
-      void chat(projectFor(body.project ?? null), body.message.trim(), job).catch((error) => {
+      const selectedProject = projectFor(body.project ?? null);
+      await audit(selectedProject, "chat.requested", { messageLength: body.message.trim().length });
+      void chat(selectedProject, body.message.trim(), job).catch((error) => {
         job.phase = "failed"; job.message = "The agent request failed"; job.error = error instanceof Error ? error.message : "Request failed"; job.updatedAt = new Date().toISOString();
       });
       await json(response, { jobId: id }, 202);
