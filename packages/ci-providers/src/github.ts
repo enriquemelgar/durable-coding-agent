@@ -66,6 +66,14 @@ export class GitHubProvider implements CiProvider {
       const pullStatus = action === "closed" ? (pull.merged ? "passed" : "canceled") : "running";
       return { id: `github:pr:${pull.number}:${pull.updated_at ?? action}`, provider: "github", projectId: repository, projectUrl: payload.repository?.html_url, pipelineId: `pr-${pull.number}`, commitSha: pull.head?.sha, branch: pull.head?.ref, status: pullStatus, occurredAt: pull.updated_at ?? new Date().toISOString(), url: pull.html_url, raw: { ...payload, durableEvent: "pull_request" } };
     }
+    if (eventName === "check_suite") {
+      const suite = payload.check_suite;
+      if (!suite) return null;
+      const prs = Array.isArray(suite.pull_requests) ? suite.pull_requests : [];
+      const pull = prs[0];
+      const suiteStatus = status(suite.conclusion, suite.status);
+      return { id: `github:check-suite:${suite.id}:${suite.updated_at ?? suite.status}`, provider: "github", projectId: repository, projectUrl: payload.repository?.html_url, pipelineId: `check-suite-${suite.id}`, commitSha: suite.head_sha, branch: undefined, status: suiteStatus, occurredAt: suite.updated_at ?? new Date().toISOString(), url: suite.url ?? payload.repository?.html_url, raw: { ...payload, durableEvent: "pull_request_check", pullRequestNumber: pull?.number } };
+    }
     if (eventName !== "workflow_run") return null;
     const run = payload.workflow_run;
     if (!run) return null;

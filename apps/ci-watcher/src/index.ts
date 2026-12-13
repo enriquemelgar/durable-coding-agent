@@ -207,6 +207,8 @@ async function notifyAgent(event: PipelineEvent) {
     if ((event.raw as any)?.durableEvent === "pull_request") {
       const pull = (event.raw as any).pull_request;
       await domain.append({ type: "pull_request", id: event.id, repository: event.projectId, number: pull.number, status: event.status, url: event.url, updatedAt: event.occurredAt });
+    } else if ((event.raw as any)?.durableEvent === "pull_request_check") {
+      await domain.append({ type: "pull_request", id: event.id, repository: event.projectId, number: Number((event.raw as any).pullRequestNumber ?? 0), status: event.status, checks: event.status, url: event.url, updatedAt: event.occurredAt });
     } else {
       await domain.append({ type: "execution", id: event.id, provider: event.provider, pipelineId: event.pipelineId, status: event.status, occurredAt: event.occurredAt, url: event.url });
     }

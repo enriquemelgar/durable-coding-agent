@@ -130,7 +130,7 @@ POST https://your-public-host/webhooks/github
 /path/to/project/.pi/repair-history.jsonl
 ```
 
-The browser project selector will show the new project. Keep each project path unique; never share `.pi/agent.sqlite` between projects. The durable domain event ledger is stored in `.pi/domain.jsonl` and links requirements, test cases, automation tasks, executions, failures, repairs, and pull requests. Configure quality gates in `.pi/project.yml` with `repair.maxFailureRate` and `repair.maxFlakyTests`; the dashboard reports PASS or BLOCK. Jira retrieval, Zephyr publishing, coverage planning, CI execution, repair creation, and GitHub pull-request events append to this shared model.
+The browser project selector will show the new project. Keep each project path unique; never share `.pi/agent.sqlite` between projects. The durable domain event ledger is stored in `.pi/domain.jsonl` and links requirements, test cases, automation tasks, executions, failures, repairs, and pull requests. Configure quality gates in `.pi/project.yml` with `repair.maxFailureRate` and `repair.maxFlakyTests`; the dashboard reports PASS or BLOCK. Jira retrieval, Zephyr publishing, coverage planning, CI execution, repair creation, and GitHub pull-request events append to this shared model. GitHub check-suite webhooks update pull-request check status, and duplicate domain events are ignored by their stable type/id key.
 Configure one or more projects:
 
 ```env
@@ -138,6 +138,12 @@ PI_PROJECTS=/path/to/project-a,/path/to/project-b
 DASHBOARD_PORT=3000
 # Optional API authentication token
 DASHBOARD_TOKEN=
+```
+
+Run the integration and security checks with:
+
+```bash
+pnpm test
 ```
 
 Start it:
