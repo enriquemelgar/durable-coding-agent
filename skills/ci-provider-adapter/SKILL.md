@@ -24,6 +24,7 @@ Adapters must emit the common `PipelineEvent` shape. Provider-specific payloads 
 6. Add fixtures for accepted, rejected, malformed, duplicate, and irrelevant events.
 7. Register the adapter in the watcher application.
 8. Document required secrets and webhook configuration.
+9. For GitHub, support per-repository HMAC secrets, Actions artifact download, project-path mapping, and pipeline-to-repair triggering without duplicating webhook deliveries.
 
 ## Production requirements
 

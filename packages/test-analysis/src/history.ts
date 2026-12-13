@@ -23,9 +23,12 @@ export class TestHistory {
     const records = await this.readRecords();
     const groups = new Map<string, TestExecutionRecord[]>();
     for (const record of records) {
-      const existing = groups.get(record.fingerprint) ?? [];
+      // Health is tracked per logical test, not per failure text. This lets a
+      // passing run and a previously failing run appear as one flaky test.
+      const key = `${record.testType}:${record.testName}`;
+      const existing = groups.get(key) ?? [];
       existing.push(record);
-      groups.set(record.fingerprint, existing);
+      groups.set(key, existing);
     }
 
     return [...groups.values()].map((items) => {
@@ -36,6 +39,7 @@ export class TestHistory {
       return {
         fingerprint: items[0].fingerprint,
         testName: items[0].testName,
+        testType: items[0].testType,
         totalRuns: items.length,
         failedRuns,
         passedRuns,
@@ -44,7 +48,15 @@ export class TestHistory {
         flaky: failedRuns > 0 && passedRuns > 0,
         firstSeen: ordered[0].recordedAt,
         lastSeen: ordered[ordered.length - 1].recordedAt,
+        lastOutcome: ordered[ordered.length - 1].outcome,
         recentEvidence: items.slice(-3).map((item) => item.evidence),
+        runs: ordered.map((item) => ({
+          outcome: item.outcome,
+          recordedAt: item.recordedAt,
+          provider: item.evidence.provider,
+          pipelineId: item.evidence.pipelineId,
+          local: item.evidence.pipelineId.startsWith("local-") || item.evidence.provider === "unknown",
+        })),
       };
     }).sort((a, b) => b.failedRuns - a.failedRuns);
   }

@@ -41,6 +41,10 @@ else throw new Error(`Unsupported PI_PROVIDER: ${providerId}`);
 const registry = createRegistry();
 registry.install(CodingTools);
 
+type ChatPhase = "queued" | "opening" | "thinking" | "finalizing" | "done" | "failed";
+type ChatJob = { id: string; phase: ChatPhase; message: string; answer?: unknown; error?: string; updatedAt: string };
+const chatJobs = new Map<string, ChatJob>();
+
 function projectFor(value: string | null): string {
   const project = resolve(value ?? projects[0]);
   if (!projects.includes(project)) throw new Error("Project is not configured");
@@ -99,9 +103,11 @@ async function conversationView(projectDir: string) {
   }
 }
 
-async function chat(projectDir: string, message: string) {
+async function chat(projectDir: string, message: string, job: ChatJob) {
+  job.phase = "opening"; job.message = "Opening the durable project session"; job.updatedAt = new Date().toISOString();
   const { harness, root } = await openProject(projectDir);
   try {
+    job.phase = "thinking"; job.message = "Pi Durable is analyzing the request and using its tools"; job.updatedAt = new Date().toISOString();
     harness.resume();
     const submission = await root.submit({
       type: "input",
@@ -109,11 +115,14 @@ async function chat(projectDir: string, message: string) {
       requestId: `dashboard:${projectDir}:${Date.now()}`,
     }, context);
     const result = await submission.wait(context);
+    job.phase = "finalizing"; job.message = "Preparing the agent response"; job.updatedAt = new Date().toISOString();
     if (result.status !== "done" || result.type !== "input") {
       throw new Error(`Agent did not finish: ${JSON.stringify(result)}`);
     }
     const answer = await root.commit((tx) => tx.entry(AssistantEntry, result.answer), context);
-    return answer?.model?.[0] ?? answer;
+    const value = answer?.model?.[0] ?? answer;
+    job.phase = "done"; job.message = "Response ready"; job.answer = value; job.updatedAt = new Date().toISOString();
+    return value;
   } finally {
     await harness.close(context);
   }
@@ -147,7 +156,14 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/api/statistics") {
       const project = projectFor(url.searchParams.get("project"));
       const history = new TestHistory(resolve(project, ".pi", "ci-history.jsonl"));
-      await json(response, { project, statistics: await history.statistics() });
+      const testType = url.searchParams.get("testType");
+      const health = url.searchParams.get("health");
+      let statistics = await history.statistics();
+      if (testType && testType !== "all") statistics = statistics.filter((item) => item.testType === testType);
+      if (health === "passing") statistics = statistics.filter((item) => item.lastOutcome === "passed");
+      if (health === "failed") statistics = statistics.filter((item) => item.lastOutcome === "failed");
+      if (health === "flaky") statistics = statistics.filter((item) => item.flaky);
+      await json(response, { project, statistics });
       return;
     }
     if (url.pathname === "/api/test-creation-statistics") {
@@ -181,11 +197,22 @@ const server = createServer(async (request, response) => {
       await json(response, { project, conversation: await conversationView(project) });
       return;
     }
+    if (url.pathname === "/api/chat-status" && request.method === "GET") {
+      const job = chatJobs.get(url.searchParams.get("id") ?? "");
+      if (!job) return json(response, { error: "chat job not found" }, 404);
+      await json(response, job);
+      return;
+    }
     if (url.pathname === "/api/chat" && request.method === "POST") {
       const body = JSON.parse(await readBody(request)) as { project?: string; message?: string };
       if (!body.message?.trim()) return json(response, { error: "message is required" }, 400);
-      const answer = await chat(projectFor(body.project ?? null), body.message.trim());
-      await json(response, { answer });
+      const id = `chat:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+      const job: ChatJob = { id, phase: "queued", message: "Queued for Pi Durable", updatedAt: new Date().toISOString() };
+      chatJobs.set(id, job);
+      void chat(projectFor(body.project ?? null), body.message.trim(), job).catch((error) => {
+        job.phase = "failed"; job.message = "The agent request failed"; job.error = error instanceof Error ? error.message : "Request failed"; job.updatedAt = new Date().toISOString();
+      });
+      await json(response, { jobId: id }, 202);
       return;
     }
 
