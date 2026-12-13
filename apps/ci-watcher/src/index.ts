@@ -46,6 +46,16 @@ function jsonEnv(name: string): Record<string, string> {
 
 const githubSecrets = jsonEnv("GITHUB_WEBHOOK_SECRETS");
 const githubProjectPaths = jsonEnv("GITHUB_PROJECT_PATHS");
+const gitlabProjectPaths = jsonEnv("GITLAB_PROJECT_PATHS");
+const ciProjectPaths = jsonEnv("CI_PROJECT_PATHS");
+
+function projectPathFor(event: PipelineEvent): string | undefined {
+  const raw = event.raw as any;
+  const providerProject = event.provider === "gitlab" ? raw?.project?.path_with_namespace : event.projectId;
+  return (event.provider === "github" ? githubProjectPaths[providerProject ?? event.projectId] : gitlabProjectPaths[providerProject ?? event.projectId])
+    ?? ciProjectPaths[`${event.provider}:${providerProject ?? event.projectId}`]
+    ?? ciProjectPaths[providerProject ?? event.projectId];
+}
 const execFileAsync = promisify(execFile);
 const context = BACKGROUND_CONTEXT;
 const providerId = process.env.PI_PROVIDER ?? "openai-codex";
@@ -78,12 +88,12 @@ async function loginRepairProvider() {
 }
 
 async function startRepairForFailure(event: PipelineEvent) {
-  if (event.status !== "failed" || !githubProjectPaths[event.projectId] || !event.commitSha) return;
-  const sourceRepository = githubProjectPaths[event.projectId];
-  const claimPath = join(sourceRepository, ".pi", "repair-claims", `${event.pipelineId}-${String((event.raw as any)?.workflow_run?.run_attempt ?? "1")}`);
+  const sourceRepository = projectPathFor(event);
+  if (event.status !== "failed" || !sourceRepository || !event.commitSha) return;
+  const claimPath = join(sourceRepository, ".pi", "repair-claims", `${event.provider}-${event.pipelineId}-${event.commitSha}`);
   try { await mkdir(claimPath, { recursive: false }); } catch (error: any) { if (error?.code === "EEXIST") return; throw error; }
   const history = new RepairHistory(join(sourceRepository, ".pi", "repair-history.jsonl"));
-  const attempt = String((event.raw as any)?.workflow_run?.run_attempt ?? "1");
+  const attempt = String((event.raw as any)?.workflow_run?.run_attempt ?? (event.raw as any)?.object_attributes?.id ?? "1");
   const repairId = `${event.provider}-${event.pipelineId}-attempt-${attempt}`;
   if ((await history.list()).some((run) => run.id === repairId)) return;
   const workspace = await createRepairWorktree(sourceRepository, event.commitSha, repairId);
@@ -114,7 +124,7 @@ async function executeRepair(run: any, event: PipelineEvent) {
   const related = (await testHistory.statistics()).find((item) => item.lastOutcome === "failed") ?? (await testHistory.statistics())[0];
   const failureEvidence = related?.recentEvidence?.[related.recentEvidence.length - 1]?.text?.slice(-5000) ?? "No bounded failure evidence was available.";
   const diagnostic = {
-    diagnosis: related ? `${related.testName} failed in GitHub pipeline ${event.pipelineId}; recent failure rate is ${related.failurePercentage}% across ${related.totalRuns} recorded runs.` : `The GitHub pipeline ${event.pipelineId} failed, but no test-level history was available.`,
+    diagnosis: related ? `${related.testName} failed in ${event.provider} pipeline ${event.pipelineId}; recent failure rate is ${related.failurePercentage}% across ${related.totalRuns} recorded runs.` : `The ${event.provider} pipeline ${event.pipelineId} failed, but no test-level history was available.`,
     failureEvidence,
     proposedFix: "Inspect the failing assertion, selector, fixture, or timing dependency and make the smallest test-only change supported by evidence.",
     localAttempt: "Not attempted yet.",
@@ -202,7 +212,8 @@ async function ingestGitHubArtifact(event: PipelineEvent) {
 
 async function notifyAgent(event: PipelineEvent) {
   console.log(JSON.stringify({ type: "pipeline_event", event }));
-  const domain = githubProjectPaths[event.projectId] ? new DurableDomainStore(join(githubProjectPaths[event.projectId], ".pi", "domain.jsonl")) : undefined;
+  const projectPath = projectPathFor(event);
+  const domain = projectPath ? new DurableDomainStore(join(projectPath, ".pi", "domain.jsonl")) : undefined;
   if (domain) {
     if ((event.raw as any)?.durableEvent === "pull_request") {
       const pull = (event.raw as any).pull_request;
@@ -228,7 +239,7 @@ async function notifyAgent(event: PipelineEvent) {
     body: JSON.stringify({
       type: "pipeline_event",
       event,
-      projectPath: githubProjectPaths[event.projectId],
+      projectPath: projectPathFor(event),
       instruction:
         event.status === "failed"
           ? "Investigate this pipeline failure and propose or implement a fix."
