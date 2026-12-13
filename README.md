@@ -82,11 +82,55 @@ packages/ci-providers   GitLab, GitHub, and Jenkins adapters
 skills/                 Reusable agent operating procedures
 ```
 
-The GitHub adapter still requires production-grade HMAC verification before deployment; see `skills/security-review/SKILL.md`.
+GitHub webhooks use HMAC verification with shared or per-repository secrets; see `skills/security-review/SKILL.md`.
 
 ## Web dashboard
 
 The project includes a local Nord dark-theme dashboard for failure statistics and the latest Pi Durable conversation entries.
+
+### Add a new project
+
+1. Clone the project on the same machine as the dashboard and CI watcher:
+
+```bash
+git clone https://github.com/org/project.git /path/to/project
+```
+
+2. Add its absolute path to `PI_PROJECTS` as a comma-separated entry:
+
+```env
+PI_PROJECTS=/path/to/project-a,/path/to/project-b,/path/to/project
+```
+
+3. If GitHub pipeline ingestion is enabled, map the repository to the local checkout:
+
+```env
+GITHUB_PROJECT_PATHS={"org/project":"/path/to/project"}
+```
+
+4. Add a repository-specific webhook secret. The same secret must be configured in GitHub Settings → Webhooks:
+
+```env
+GITHUB_WEBHOOK_SECRETS={"org/project":"a-long-random-secret"}
+```
+
+5. Ensure `GITHUB_TOKEN` can read Actions artifacts. For repair PRs it also needs repository contents and pull-request write access.
+
+6. Configure the repository webhook to send `Workflow runs` events to the watcher:
+
+```text
+POST https://your-public-host/webhooks/github
+```
+
+7. Restart the dashboard and watcher. The new project receives its own `.pi` state automatically:
+
+```text
+/path/to/project/.pi/agent.sqlite
+/path/to/project/.pi/ci-history.jsonl
+/path/to/project/.pi/repair-history.jsonl
+```
+
+The browser project selector will show the new project. Keep each project path unique; never share `.pi/agent.sqlite` between projects.
 
 Configure one or more projects:
 

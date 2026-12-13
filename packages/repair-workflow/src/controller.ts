@@ -11,14 +11,14 @@ export class RepairController {
     return run;
   }
 
-  async advance(id: string, phase: RepairPhase, phaseMessage?: string): Promise<RepairRun> {
+  async advance(id: string, phase: RepairPhase, phaseMessage?: string, details?: Partial<RepairRun>): Promise<RepairRun> {
     const runs = await this.history.list();
     const current = runs.find((run) => run.id === id);
     if (!current) throw new Error(`Unknown repair run: ${id}`);
     if (phase === "pr_created" && current.phase !== "awaiting_approval") {
       throw new Error("A pull request can only be created after explicit approval");
     }
-    const updated = { ...current, phase, phaseMessage, updatedAt: new Date().toISOString() };
+    const updated = { ...current, ...details, phase, phaseMessage, updatedAt: new Date().toISOString() };
     await this.history.upsert(updated);
     return updated;
   }
