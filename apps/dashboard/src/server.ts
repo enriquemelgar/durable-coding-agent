@@ -4,6 +4,9 @@ import { createInterface } from "node:readline/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { stdin as input, stdout as output } from "node:process";
 import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { dirname, extname, resolve } from "node:path";
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -25,6 +28,7 @@ import { CoverageHistory, TestCreationHistory } from "../../../packages/test-man
 import { RepairController, RepairHistory } from "../../../packages/repair-workflow/src/index.js";
 
 const context = BACKGROUND_CONTEXT;
+const execFileAsync = promisify(execFile);
 const providerId = process.env.PI_PROVIDER ?? "openai-codex";
 const port = Number(process.env.DASHBOARD_PORT ?? 3000);
 const publicDir = resolve(dirname(new URL(import.meta.url).pathname), "../public");
@@ -89,6 +93,18 @@ async function openProject(projectDir: string) {
     },
   });
   return { harness, root };
+}
+
+async function publishApprovedRepair(run: any) {
+  if (run.provider !== "github") throw new Error("PR publishing currently supports GitHub repairs only");
+  const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
+  if (!token) throw new Error("GITHUB_TOKEN is required to publish a repair PR");
+  await execFileAsync("git", ["-C", run.worktreePath, "add", "-A"]);
+  await execFileAsync("git", ["-C", run.worktreePath, "-c", "user.name=Pi Durable Repair", "-c", "user.email=pi-durable-repair@localhost", "commit", "-m", `fix(test): repair ${run.testName ?? run.id}`]);
+  await execFileAsync("git", ["-C", run.worktreePath, "push", "origin", run.branchName]);
+  const response = await fetch(`https://api.github.com/repos/${run.projectId}/pulls`, { method: "POST", headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json", "user-agent": "pi-durable-dashboard" }, body: JSON.stringify({ title: `Repair failed test ${run.testName ?? run.id}`, head: run.branchName, base: "main", body: `Automated test repair for pipeline ${run.commitSha}.\n\nCreated from an isolated Pi Durable repair worktree. Review the diff and test results before merging.` }) });
+  if (!response.ok) throw new Error(`GitHub PR creation failed: HTTP ${response.status}`);
+  return await response.json() as any;
 }
 
 async function conversationView(projectDir: string) {
@@ -182,8 +198,11 @@ const server = createServer(async (request, response) => {
     if (approval && request.method === "POST") {
       const project = projectFor(url.searchParams.get("project"));
       const history = new RepairHistory(resolve(project, ".pi", "repair-history.jsonl"));
-      const run = await new RepairController(history).approve(decodeURIComponent(approval[1]));
-      await json(response, { project, repair: run });
+      const controller = new RepairController(history);
+      const run = await controller.approve(decodeURIComponent(approval[1]));
+      const published = await publishApprovedRepair(run);
+      const updated = await controller.advance(run.id, "pr_created", `Pull request created: ${published.html_url}`);
+      await json(response, { project, repair: { ...updated, pullRequestUrl: published.html_url } });
       return;
     }
     if (url.pathname === "/api/repairs") {
@@ -195,6 +214,15 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/api/conversation") {
       const project = projectFor(url.searchParams.get("project"));
       await json(response, { project, conversation: await conversationView(project) });
+      return;
+    }
+    if (url.pathname === "/api/artifact" && request.method === "GET") {
+      const project = projectFor(url.searchParams.get("project"));
+      const filePath = resolve(url.searchParams.get("path") ?? "");
+      if (!filePath.startsWith(`${project}/`) || !/\.(png|jpe?g|webp)$/i.test(filePath)) return json(response, { error: "Artifact not allowed" }, 403);
+      const type = /\.png$/i.test(filePath) ? "image/png" : /\.webp$/i.test(filePath) ? "image/webp" : "image/jpeg";
+      response.writeHead(200, { "content-type": type, "cache-control": "no-store" });
+      createReadStream(filePath).on("error", () => { if (!response.headersSent) response.writeHead(404); response.end(); }).pipe(response);
       return;
     }
     if (url.pathname === "/api/chat-status" && request.method === "GET") {

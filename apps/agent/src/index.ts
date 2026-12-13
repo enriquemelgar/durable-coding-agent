@@ -19,6 +19,7 @@ import {
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { loadProjectConfig } from "../../../packages/project-config/src/index.js";
 import {
   createTestManagementExtension,
   JiraClient,
@@ -78,6 +79,7 @@ async function runProject(
 ) {
   const projectDir = resolve(projectPath);
   const projectInfo = await stat(projectDir);
+  const projectConfig = await loadProjectConfig(projectDir);
 
   if (!projectInfo.isDirectory()) {
     throw new Error(`Project path is not a directory: ${projectDir}`);
@@ -116,7 +118,8 @@ async function runProject(
           "Use the coding tools, explain important changes, and run relevant tests. " +
           "For test cases, read Jira first, ground every step in exact evidence, and never invent UI controls. " +
           "Use plan_test_coverage after drafting cases to classify unit, API, integration, E2E, or manual coverage and record automation tasks. " +
-          "Use publish_zephyr_test_cases only after validation passes.",
+          "Use publish_zephyr_test_cases only after validation passes. " +
+          `Project configuration: framework=${projectConfig.testFramework ?? "unspecified"}, test command=${projectConfig.testCommand}, repair approval required=${projectConfig.requireRepairApproval}.`, 
       },
     });
 

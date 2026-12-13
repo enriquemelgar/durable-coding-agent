@@ -1,7 +1,18 @@
 import "dotenv/config";
 
+import { createInterface } from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createModels } from "@earendil-works/pi-ai";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { radiusProvider } from "@earendil-works/pi-ai/providers/radius";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { AssistantEntry, createRegistry, Harness } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
@@ -9,6 +20,7 @@ import { promisify } from "node:util";
 
 import { CiWatcher, type PipelineEvent } from "../../../packages/ci-core/src/index.js";
 import { parsePipelineEvidence, TestHistory } from "../../../packages/test-analysis/src/index.js";
+import { loadProjectConfig, pathIsAllowed } from "../../../packages/project-config/src/index.js";
 import { RepairController, RepairHistory, createRepairBranch, createRepairWorktree } from "../../../packages/repair-workflow/src/index.js";
 import {
   GitHubProvider,
@@ -34,12 +46,42 @@ function jsonEnv(name: string): Record<string, string> {
 const githubSecrets = jsonEnv("GITHUB_WEBHOOK_SECRETS");
 const githubProjectPaths = jsonEnv("GITHUB_PROJECT_PATHS");
 const execFileAsync = promisify(execFile);
+const context = BACKGROUND_CONTEXT;
+const providerId = process.env.PI_PROVIDER ?? "openai-codex";
+const repairModels = createModels();
+if (providerId === "anthropic") repairModels.setProvider(anthropicProvider());
+else if (providerId === "radius") repairModels.setProvider(radiusProvider({ gateway: process.env.RADIUS_GATEWAY }));
+else repairModels.setProvider(openaiCodexProvider());
+const repairRegistry = createRegistry();
+repairRegistry.install(CodingTools);
+
+async function loginRepairProvider() {
+  const terminal = createInterface({ input, output });
+  try {
+    await repairModels.login(providerId, "oauth", {
+      prompt: async (request: any) => {
+        if (request.type === "select") {
+          console.log(request.options.map((option: any, i: number) => `${i + 1}. ${option.label}`).join("\n"));
+          const answer = await terminal.question("Select an option: ");
+          return request.options[Number(answer) - 1]?.id ?? answer;
+        }
+        return terminal.question(`${request.message}: `);
+      },
+      notify: (event: any) => {
+        if (event.type === "auth_url") console.log(`\nOpen this URL in your browser:\n${event.url}\n`);
+        if (event.type === "device_code") console.log(`Open ${event.verificationUri} and enter ${event.userCode}`);
+        if (event.type === "info" || event.type === "progress") console.log(event.message);
+      },
+    });
+  } finally { terminal.close(); }
+}
 
 async function startRepairForFailure(event: PipelineEvent) {
   if (event.status !== "failed" || !githubProjectPaths[event.projectId] || !event.commitSha) return;
   const sourceRepository = githubProjectPaths[event.projectId];
   const history = new RepairHistory(join(sourceRepository, ".pi", "repair-history.jsonl"));
-  const repairId = `${event.provider}-${event.pipelineId}`;
+  const attempt = String((event.raw as any)?.workflow_run?.run_attempt ?? "1");
+  const repairId = `${event.provider}-${event.pipelineId}-attempt-${attempt}`;
   if ((await history.list()).some((run) => run.id === repairId)) return;
   const workspace = await createRepairWorktree(sourceRepository, event.commitSha, repairId);
   await createRepairBranch(workspace.path, workspace.branchName);
@@ -54,6 +96,60 @@ async function startRepairForFailure(event: PipelineEvent) {
   });
   await new RepairController(history).advance(run.id, "analysis", "Failed pipeline detected. Isolated repair worktree is ready for agent analysis.");
   console.log(JSON.stringify({ type: "repair_started", repairId, projectId: event.projectId, worktreePath: workspace.path }));
+  void executeRepair(run, event).catch((error) => console.error("Automatic repair execution failed", error));
+}
+
+async function executeRepair(run: any, event: PipelineEvent) {
+  const history = new RepairHistory(join(run.sourceRepository, ".pi", "repair-history.jsonl"));
+  const projectConfig = await loadProjectConfig(run.sourceRepository);
+  const controller = new RepairController(history);
+  const testHistory = new TestHistory(join(run.sourceRepository, ".pi", "ci-history.jsonl"));
+  const related = (await testHistory.statistics()).find((item) => item.lastOutcome === "failed") ?? (await testHistory.statistics())[0];
+  const failureEvidence = related?.recentEvidence?.[related.recentEvidence.length - 1]?.text?.slice(-5000) ?? "No bounded failure evidence was available.";
+  const diagnostic = {
+    diagnosis: related ? `${related.testName} failed in GitHub pipeline ${event.pipelineId}; recent failure rate is ${related.failurePercentage}% across ${related.totalRuns} recorded runs.` : `The GitHub pipeline ${event.pipelineId} failed, but no test-level history was available.`,
+    failureEvidence,
+    proposedFix: "Inspect the failing assertion, selector, fixture, or timing dependency and make the smallest test-only change supported by evidence.",
+    localAttempt: "Not attempted yet.",
+  };
+  await controller.advance(run.id, "analysis", "Pi Durable is analyzing the failure in the isolated worktree.", { diagnostic });
+  if (!(await repairModels.getAuth(providerId))) {
+    await controller.advance(run.id, "failed", "Repair agent credentials are unavailable to the CI watcher.");
+    return;
+  }
+  const storage = await openNodeSqliteStorage(join(run.worktreePath, ".pi", "agent.sqlite"));
+  const harness = await Harness.open(storage, { models: repairModels, registry: repairRegistry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? run.worktreePath }) }, context);
+  try {
+    const root = await harness.root(context, { agent: { model: { provider: providerId, modelId: process.env.PI_MODEL ?? "gpt-5.6-luna" }, cwd: run.worktreePath, instructions: "You are a safe test-repair agent. Modify only test code in this isolated worktree. Never edit application source. Run the narrowest relevant test, inspect the failure evidence, and leave a minimal working diff. Do not commit or push." } });
+    harness.resume();
+    await controller.advance(run.id, "applying_fix", "Repair agent is applying a test-only fix in the isolated worktree.");
+    const submission = await root.submit({ type: "input", content: `Repair the failed GitHub pipeline ${event.url ?? event.pipelineId}. Diagnostic context: ${diagnostic.diagnosis}\nFailure evidence:\n${diagnostic.failureEvidence}\nInspect the repository and test failure evidence. Determine the root cause, make the smallest safe test-only fix, and run the relevant test command locally if possible. Do not commit or push. End your response with a concise explanation of the root cause, files changed, proposed fix, and test command/result.`, requestId: `repair:${run.id}` }, context);
+    const result = await submission.wait(context);
+    await controller.advance(run.id, "running_tests", "Repair agent finished editing; running configured local verification.");
+    const explanation = typeof (result as any)?.answer === "string" ? (result as any).answer : JSON.stringify((result as any)?.answer ?? result);
+    const diffStat = await execFileAsync("git", ["-C", run.worktreePath, "diff", "--stat"]).then((value) => value.stdout.trim()).catch(() => "");
+    const changedFiles = (await execFileAsync("git", ["-C", run.worktreePath, "diff", "--name-only"])).stdout.split(/\r?\n/).filter(Boolean);
+    const disallowed = changedFiles.filter(file => !pathIsAllowed(file, projectConfig.repairAllowedPaths));
+    if (disallowed.length) { await controller.advance(run.id, "failed", `Repair touched disallowed paths: ${disallowed.join(", ")}`, { explanation, diagnostic: { ...diagnostic, proposedFix: explanation } }); return; }
+    const diff = Boolean(diffStat);
+    if (!diff) { await controller.advance(run.id, "failed", "The repair agent produced no changes.", { explanation }); return; }
+    const testCommand = projectConfig.testCommand;
+    let testResult: "passed" | "failed" = "failed";
+    let testOutput = "";
+    try {
+      const test = await execFileAsync("sh", ["-lc", testCommand], { cwd: run.worktreePath, timeout: 120000, maxBuffer: 200000 });
+      testResult = "passed"; testOutput = `${test.stdout}\n${test.stderr}`.slice(-12000);
+    } catch (error: any) {
+      testOutput = `${error?.stdout ?? ""}\n${error?.stderr ?? error?.message ?? "test command failed"}`.slice(-12000);
+    }
+    const details = { explanation, diffStat, testCommand, testResult, testOutput, diagnostic: { ...diagnostic, proposedFix: explanation.slice(0, 4000), localAttempt: `${testCommand}: ${testResult}.` } };
+    if (testResult === "failed") {
+      await controller.advance(run.id, "review", "A repair diff was produced, but verification did not pass. Review is required before any approval.", details);
+      return;
+    }
+    await controller.advance(run.id, "review", "Repair diff produced and verification passed; review is required.", details);
+    await controller.advance(run.id, "awaiting_approval", "Repair is ready for approval before branch push and PR creation.", details);
+  } finally { await harness.close(context); }
 }
 
 async function ingestGitHubArtifact(event: PipelineEvent) {
@@ -196,6 +292,17 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(port, () => {
-  console.log(`CI watcher listening on http://localhost:${port}`);
+async function main() {
+  if (!(await repairModels.getAuth(providerId))) {
+    console.log(`No credentials available for ${providerId}; starting OAuth login for automatic repairs.`);
+    await loginRepairProvider();
+  }
+  server.listen(port, () => {
+    console.log(`CI watcher listening on http://localhost:${port}`);
+  });
+}
+
+main().catch((error) => {
+  console.error("CI watcher startup failed", error);
+  process.exitCode = 1;
 });

@@ -18,6 +18,18 @@ export interface RepairRun {
   testName?: string;
   phase: RepairPhase;
   phaseMessage?: string;
+  explanation?: string;
+  diagnostic?: {
+    diagnosis: string;
+    failureEvidence: string;
+    proposedFix: string;
+    localAttempt?: string;
+    sourceContext?: string;
+  };
+  diffStat?: string;
+  testCommand?: string;
+  testResult?: "passed" | "failed" | "not_run";
+  testOutput?: string;
   worktreePath: string;
   branchName: string;
   pullRequestUrl?: string;

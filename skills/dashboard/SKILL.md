@@ -15,6 +15,9 @@ Provide a local Nord dark-theme web dashboard for multi-project SDET work withou
   - `.pi/test-creation-history.jsonl`
   - `.pi/coverage-history.jsonl`
 - Keep the dashboard backend responsible for opening Pi Durable storage; the browser must not read SQLite directly.
+- Adding a project requires an absolute `PI_PROJECTS` path and a separate `.pi/agent.sqlite`; never reuse another project's state file.
+- GitHub projects also require a `GITHUB_PROJECT_PATHS` mapping and matching per-repository webhook secret before pipeline results can appear.
+- Failure rows should expose compact error, location, and image-artifact previews, with detailed evidence available on selection.
 
 ## Views
 

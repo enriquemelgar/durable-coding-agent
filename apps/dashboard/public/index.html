@@ -24,7 +24,7 @@
       <article class="panel progress-panel"><div class="panel-head"><h2>Automation coverage and progress</h2></div><div id="coverage-stats" class="table-wrap"></div></article>
     </section>
     <section id="repairs-view" class="view hidden">
-      <article class="panel"><div class="panel-head"><h2>Repair progress</h2><button id="refresh-repairs">Refresh</button></div><div id="repairs" class="repair-list"></div></article>
+      <div class="repair-layout"><article class="panel"><div class="panel-head"><h2>Repair progress</h2><button id="refresh-repairs">Refresh</button></div><div id="repairs" class="repair-list"></div></article><aside class="panel repair-detail"><div class="panel-head"><h2>Repair diagnostic</h2></div><div id="repair-detail-content" class="empty">Select a repair to inspect its diagnostic.</div></aside></div>
     </section>
     <section id="conversation-view" class="view hidden">
       <article class="panel"><div class="panel-head"><h2>Agent conversation</h2><span class="live">LOCAL</span></div><div id="chat-progress" class="chat-progress hidden"><div class="progress-label"><strong id="chat-progress-title">Working</strong><span id="chat-progress-percent">0%</span></div><div class="progress-track"><i id="chat-progress-bar"></i></div><ol id="chat-steps" class="chat-steps"></ol></div><div id="conversation" class="conversation"></div><form id="chat-form" class="chat-form"><textarea id="chat-message" placeholder="Ask the durable agent about this project..."></textarea><button type="submit">Send to agent</button></form></article>
@@ -41,6 +41,7 @@
     const creationStats = document.querySelector('#creation-stats');
     const coverageStats = document.querySelector('#coverage-stats');
     const repairs = document.querySelector('#repairs');
+    const repairDetail = document.querySelector('#repair-detail-content');
     const chatProgress = document.querySelector('#chat-progress');
     const chatProgressTitle = document.querySelector('#chat-progress-title');
     const chatProgressPercent = document.querySelector('#chat-progress-percent');
@@ -48,6 +49,19 @@
     const chatSteps = document.querySelector('#chat-steps');
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
     const textFrom = content => Array.isArray(content) ? content.filter(item => item?.type === 'text').map(item => item.text).join('') : typeof content === 'string' ? content : '';
+    function failureInfo(stat) {
+      const evidence = stat.recentEvidence?.[stat.recentEvidence.length - 1]; let report;
+      try { report = JSON.parse(evidence?.text || '{}'); } catch { report = {}; }
+      const found = [];
+      const walk = value => { if (!value || typeof value !== 'object') return; if (value.error?.message || value.errorLocation || value.location) found.push(value); if (Array.isArray(value)) value.forEach(walk); else Object.values(value).forEach(walk); };
+      walk(report);
+      const item = found[0] || {};
+      const error = item.error?.message || item.message || evidence?.text || 'No error message captured';
+      const location = item.errorLocation || item.location || {};
+      const attachments = item.attachments || item.results?.[0]?.attachments || [];
+      const image = attachments.find(a => /image\/(png|jpeg|webp)/i.test(a.contentType || '') || /\.(png|jpe?g|webp)$/i.test(a.path || ''));
+      return { error: String(error).replace(/\s+/g, ' ').slice(0, 280), line: location.line ? `${location.file || ''}:${location.line}:${location.column || ''}` : 'line unavailable', image: image?.path };
+    }
     function renderConversation(entries) {
       if (!entries?.length) return '<div class="empty">No conversation entries yet.</div>';
       return entries.slice(-30).map(entry => {
@@ -74,7 +88,7 @@
       const failed = stats.reduce((n, s) => n + s.failedRuns, 0);
       const flaky = stats.filter(s => s.flaky).length;
       cards.innerHTML = [['Tracked tests', stats.length], ['Recorded runs', total], ['Failures', failed], ['Flaky tests', flaky]].map(([label, value]) => `<div class="card"><span>${label}</span><strong>${value}</strong></div>`).join('');
-      failures.innerHTML = stats.length ? `<table><thead><tr><th>Test</th><th>Health</th><th>Runs</th><th>Last seen</th><th></th></tr></thead><tbody>${stats.map(s => `<tr><td><details class="test-details"><summary><strong>${esc(s.testName)}</strong><small>${esc(s.testType)} · ${esc(s.fingerprint)}</small></summary><div class="run-history">${(s.runs || []).slice().reverse().map(run => `<div class="run-row"><span class="status-dot ${esc(run.outcome)}"></span><strong>${esc(run.outcome)}</strong><span>${run.local ? 'LOCAL' : 'PIPELINE'}</span><code>${esc(run.pipelineId)}</code><time>${new Date(run.recordedAt).toLocaleString()}</time></div>`).join('')}</div></details></td><td><span class="rate ${s.flaky ? 'warn' : s.lastOutcome === 'passed' ? '' : 'bad'}">${s.flaky ? 'FLAKY' : esc(s.lastOutcome.toUpperCase())}</span></td><td>${s.failedRuns} failed / ${s.passedRuns} passed / ${s.totalRuns} total</td><td>${new Date(s.lastSeen).toLocaleString()}</td><td>${s.flaky ? '<span class="badge">FLAKY</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No test history yet.</div>';
+      failures.innerHTML = stats.length ? `<table><thead><tr><th>Test</th><th>Quick error</th><th>Health</th><th>Runs</th><th>Last seen</th></tr></thead><tbody>${stats.map(s => { const info = failureInfo(s); return `<tr><td><details class="test-details"><summary><strong>${esc(s.testName)}</strong><small>${esc(s.testType)} · ${esc(s.fingerprint)}</small></summary><div class="run-history">${(s.runs || []).slice().reverse().map(run => `<div class="run-row"><span class="status-dot ${esc(run.outcome)}"></span><strong>${esc(run.outcome)}</strong><span>${run.local ? 'LOCAL' : 'PIPELINE'}</span><code>${esc(run.pipelineId)}</code><time>${new Date(run.recordedAt).toLocaleString()}</time></div>`).join('')}</div></details></td><td class="quick-error"><span title="${esc(info.error)}">${esc(info.error)}</span><small>${esc(info.line)}</small>${info.image ? `<img class="error-thumb" src="/api/artifact?project=${encodeURIComponent(project.value)}&path=${encodeURIComponent(info.image)}" alt="Failure screenshot">` : ''}</td><td><span class="rate ${s.flaky ? 'warn' : s.lastOutcome === 'passed' ? '' : 'bad'}">${s.flaky ? 'FLAKY' : esc(s.lastOutcome.toUpperCase())}</span></td><td>${s.failedRuns} failed / ${s.passedRuns} passed / ${s.totalRuns} total</td><td>${new Date(s.lastSeen).toLocaleString()}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">No test history yet.</div>';
       const creation = await fetch('/api/test-creation-statistics' + query).then(r => r.json());
       const folders = creation.statistics || [];
       const created = folders.reduce((n, item) => n + item.created, 0);
@@ -84,8 +98,11 @@
       const coverageData = coverage.statistics || { totalTestCases: 0, automatedTestCases: 0, automationPercentage: 0, byKind: [], tasks: [] };
       coverageStats.innerHTML = `<div class="coverage-summary"><strong>${coverageData.automatedTestCases} / ${coverageData.totalTestCases}</strong><span>test cases automated (${coverageData.automationPercentage}%)</span></div><div class="coverage-kinds">${coverageData.byKind.map(item => `<span class="coverage-chip"><b>${esc(item.kind)}</b> ${item.count} (${item.percentage}%)</span>`).join('')}</div>${coverageData.tasks.length ? `<h3>Automation tasks</h3><table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Updated</th></tr></thead><tbody>${coverageData.tasks.map(task => `<tr><td>${esc(task.title)}</td><td>${esc(task.kind)}</td><td><span class="status ${esc(task.status)}">${esc(task.status)}</span></td><td>${new Date(task.updatedAt).toLocaleString()}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No automation tasks planned yet.</div>'}`;
       const repairData = await fetch('/api/repairs' + query).then(r => r.json());
-      repairs.innerHTML = repairData.repairs?.length ? repairData.repairs.map(run => `<div class="repair-card"><div class="repair-top"><strong>${esc(run.testName || run.id)}</strong><span class="status ${esc(run.phase)}">${esc(run.phase.replaceAll('_', ' '))}</span></div><div class="progress-track"><i style="width:${({triage:15,analysis:30,applying_fix:50,running_tests:65,review:80,awaiting_approval:90,pr_created:100,failed:100,rejected:100}[run.phase] || 0)}%"></i></div><p>${esc(run.phaseMessage || 'Working on repair')}</p><small>${esc(run.branchName)} · ${new Date(run.updatedAt).toLocaleString()}</small>${run.phase === 'awaiting_approval' ? `<button class="approve-repair" data-id="${esc(run.id)}">Approve PR creation</button>` : ''}</div>`).join('') : '<div class="empty">No repair runs yet.</div>';
-      repairs.querySelectorAll('.approve-repair').forEach(button => button.addEventListener('click', async () => { button.disabled = true; const result = await fetch(`/api/repairs/${encodeURIComponent(button.dataset.id)}/approve${query}`, { method:'POST' }).then(r => r.json()); if (result.error) alert(result.error); await refresh(); }));
+      repairs.innerHTML = repairData.repairs?.length ? repairData.repairs.map(run => `<button class="repair-card" data-repair-id="${esc(run.id)}"><div class="repair-top"><strong>${esc(run.testName || run.id)}</strong><span class="status ${esc(run.phase)}">${esc(run.phase.replaceAll('_', ' '))}</span></div><div class="progress-track"><i style="width:${({triage:15,analysis:30,applying_fix:50,running_tests:65,review:80,awaiting_approval:90,pr_created:100,failed:100,rejected:100}[run.phase] || 0)}%"></i></div><p>${esc(run.phaseMessage || 'Working on repair')}</p><small>${esc(run.branchName)} · ${new Date(run.updatedAt).toLocaleString()}</small></button>`).join('') : '<div class="empty">No repair runs yet.</div>';
+      function showRepair(run) { const d = run.diagnostic || {}; repairDetail.innerHTML = `<div class="detail-status"><span class="status ${esc(run.phase)}">${esc(run.phase.replaceAll('_',' '))}</span><span>${new Date(run.updatedAt).toLocaleString()}</span></div><h3>${esc(run.testName || run.id)}</h3><h4>Diagnosis</h4><p>${esc(d.diagnosis || run.explanation || 'No diagnosis available yet.')}</p><h4>Failure evidence</h4><pre>${esc(d.failureEvidence || 'No failure evidence captured.')}</pre><h4>Proposed fix</h4><p>${esc(d.proposedFix || 'The agent has not proposed a fix yet.')}</p><h4>Local verification</h4><p>${esc(d.localAttempt || (run.testCommand ? `${run.testCommand}: ${run.testResult}` : 'Not attempted yet.'))}</p>${run.diffStat ? `<h4>Diff</h4><pre>${esc(run.diffStat)}</pre>` : ''}${run.testOutput ? `<h4>Test output</h4><pre>${esc(run.testOutput)}</pre>` : ''}${run.phase === 'awaiting_approval' ? `<button class="approve-repair" data-id="${esc(run.id)}">Approve PR creation</button>` : ''}`; }
+      repairs.querySelectorAll('.repair-card').forEach(button => button.addEventListener('click', () => { const run = repairData.repairs.find(item => item.id === button.dataset.repairId); if (run) showRepair(run); }));
+      if (repairData.repairs?.length) showRepair(repairData.repairs[0]);
+      repairDetail.querySelectorAll('.approve-repair').forEach(button => button.addEventListener('click', async () => { button.disabled = true; const result = await fetch(`/api/repairs/${encodeURIComponent(button.dataset.id)}/approve${query}`, { method:'POST' }).then(r => r.json()); if (result.error) alert(result.error); await refresh(); }));
       const convo = await fetch('/api/conversation' + query).then(r => r.json());
       conversation.innerHTML = renderConversation(convo.conversation?.entries);
     }
