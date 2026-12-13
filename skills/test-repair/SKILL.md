@@ -24,3 +24,5 @@ Diagnose and fix a failing test without modifying the source checkout directly.
 - Keep the original pipeline evidence and bounded logs attached to the repair record.
 - GitHub Actions artifacts may be downloaded with an Actions read token and mapped through `GITHUB_PROJECT_PATHS`.
 - Automatic failure detection may start triage/analysis, but branch pushes and pull-request creation remain approval-gated.
+- Use an atomic per-pipeline claim to prevent concurrent duplicate repairs; reruns must include the provider attempt in their repair identity.
+- Quality-gate failures must block approval until verification is successful.

@@ -21,7 +21,8 @@ import { promisify } from "node:util";
 import { CiWatcher, type PipelineEvent } from "../../../packages/ci-core/src/index.js";
 import { parsePipelineEvidence, TestHistory } from "../../../packages/test-analysis/src/index.js";
 import { loadProjectConfig, pathIsAllowed, validateProjectConfig } from "../../../packages/project-config/src/index.js";
-import { DurableDomainStore } from "../../../packages/domain/src/index.js";import { RepairController, RepairHistory, createRepairBranch, createRepairWorktree } from "../../../packages/repair-workflow/src/index.js";
+import { DurableDomainStore } from "../../../packages/domain/src/index.js";
+import { RepairController, RepairHistory, createRepairBranch, createRepairWorktree } from "../../../packages/repair-workflow/src/index.js";
 import {
   GitHubProvider,
   GitLabProvider,
@@ -79,6 +80,8 @@ async function loginRepairProvider() {
 async function startRepairForFailure(event: PipelineEvent) {
   if (event.status !== "failed" || !githubProjectPaths[event.projectId] || !event.commitSha) return;
   const sourceRepository = githubProjectPaths[event.projectId];
+  const claimPath = join(sourceRepository, ".pi", "repair-claims", `${event.pipelineId}-${String((event.raw as any)?.workflow_run?.run_attempt ?? "1")}`);
+  try { await mkdir(claimPath, { recursive: false }); } catch (error: any) { if (error?.code === "EEXIST") return; throw error; }
   const history = new RepairHistory(join(sourceRepository, ".pi", "repair-history.jsonl"));
   const attempt = String((event.raw as any)?.workflow_run?.run_attempt ?? "1");
   const repairId = `${event.provider}-${event.pipelineId}-attempt-${attempt}`;
@@ -153,7 +156,8 @@ async function executeRepair(run: any, event: PipelineEvent) {
     }
     await controller.advance(run.id, "review", "Repair diff produced and verification passed; review is required.", details);
     await controller.advance(run.id, "awaiting_approval", "Repair is ready for approval before branch push and PR creation.", details);
-  } finally { await harness.close(context); }}
+  } finally { await harness.close(context); }
+}
 
 async function ingestGitHubArtifact(event: PipelineEvent) {
   if (event.status !== "passed" && event.status !== "failed") return;

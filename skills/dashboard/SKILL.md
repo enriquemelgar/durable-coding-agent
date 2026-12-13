@@ -41,3 +41,5 @@ The dashboard should provide separate views for:
 - Do not run two active Harness owners against the same SQLite database.
 - Require local OAuth or configured provider credentials before enabling chat.
 - Add authentication before binding the dashboard to a non-local interface.
+- If `DASHBOARD_TOKEN` is configured, require a Bearer token for every API request.
+- Audit chat requests and repair approvals in the selected project's `.pi/audit.jsonl`.

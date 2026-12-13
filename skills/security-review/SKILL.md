@@ -15,6 +15,8 @@
 - The agent cannot write outside the selected project unless explicitly configured.
 - CI logs are treated as untrusted input and are not executed as shell commands.
 - Rerun, cancel, deploy, and merge operations require explicit authorization.
+- Dashboard API authentication uses a configured Bearer token when the service is exposed beyond localhost.
+- Quality gates must be evaluated from bounded, persisted evidence rather than browser-submitted values.
 
 ## Review output
 
