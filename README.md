@@ -109,7 +109,7 @@ Failed-test repairs use isolated Git worktrees under `.pi/repair-worktrees/`. Th
 
 ## Playwright failure analysis
 
-The failure analyzer supports Playwright JSON reports, JUnit XML, and plain logs. It fingerprints normalized errors, stores bounded evidence, calculates failure percentages, and marks a test flaky when both failed and passed executions are observed.
+The failure analyzer supports Playwright JSON reports, Cypress/JUnit reports, Ansible output, Bruno API output, REST Assured reports, Locust output, JMeter JTL/log output, and plain logs. The dashboard provides a test-type filter for these sources. GitHub workflow artifacts can be ingested automatically, and failed pipeline events can create approval-gated isolated repair runs. It fingerprints normalized errors, stores bounded evidence, calculates failure percentages, and marks a test flaky when both failed and passed executions are observed.
 
 History is stored locally in `.pi/ci-history.jsonl` and retained for 14 days by default. Configure up to 31 days:
 
@@ -121,7 +121,8 @@ Analyze a downloaded artifact or log:
 
 ```bash
 pnpm run analyze ./playwright-report.json --source playwright-json \\
-  --provider gitlab --project 123 --pipeline 456
+  --provider gitlab --project 123 --pipeline 456 \\
+  --project-root /path/to/project
 ```
 
 The stored evidence is limited to 12 KB per record. Keep the original artifact URL and provider metadata with the pipeline event when wiring GitLab/GitHub artifact downloads.

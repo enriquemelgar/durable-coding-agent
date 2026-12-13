@@ -8,6 +8,7 @@
 - `.pi/` and SQLite files are ignored.
 - Webhook requests have bounded body size.
 - GitHub signatures use HMAC verification with a constant-time comparison.
+- GitHub Actions tokens are used only for artifact reads unless explicit PR publishing is approved.
 - GitLab and Jenkins webhook tokens are compared securely.
 - Project paths are resolved and validated before creating an execution environment.
 - The agent cannot write outside the selected project unless explicitly configured.

@@ -4,16 +4,21 @@ import type { PipelineEvidence, TestExecutionRecord, TestOutcome } from "./types
 export function parsePipelineEvidence(
   evidence: PipelineEvidence,
 ): TestExecutionRecord[] {
-  const parsed = evidence.source === "playwright-json"
-    ? parsePlaywrightJson(evidence)
-    : evidence.source === "junit"
-      ? parseJunit(evidence)
-      : parseText(evidence);
+  const testType = evidence.testType ?? inferTestType(evidence);
+  const parsed = testType === "ansible"
+    ? parseAnsible(evidence)
+    : testType === "locust" || testType === "jmeter"
+      ? parseLoadTest(evidence)
+      : evidence.source === "playwright-json"
+        ? parsePlaywrightJson(evidence)
+        : evidence.source === "junit"
+          ? parseJunit(evidence)
+          : parseText(evidence);
 
   return parsed.map((item, index) => {
     const normalized = normalizeError(item.errorMessage ?? item.testName);
     const fingerprint = createHash("sha256")
-      .update(`${item.testName}\n${normalized}`)
+      .update(`${testType}\n${item.testName}\n${normalized}`)
       .digest("hex")
       .slice(0, 20);
 
@@ -21,6 +26,7 @@ export function parsePipelineEvidence(
       id: `${evidence.provider}:${evidence.pipelineId}:${fingerprint}:${index}`,
       fingerprint,
       testName: item.testName,
+      testType,
       outcome: item.outcome,
       errorMessage: item.errorMessage,
       evidence: {
@@ -108,6 +114,35 @@ function parseText(evidence: PipelineEvidence): Parsed[] {
   return results.length
     ? results
     : [{ testName: "pipeline failure", outcome: "failed", errorMessage: boundEvidence(evidence.text) }];
+}
+
+function inferTestType(evidence: PipelineEvidence) {
+  const value = `${evidence.artifactName ?? ""} ${evidence.text}`.toLowerCase();
+  if (value.includes("ansible") || value.includes("fatal: [")) return "ansible" as const;
+  if (value.includes("cypress")) return "cypress" as const;
+  if (value.includes("bruno")) return "bruno" as const;
+  if (value.includes("rest-assured") || value.includes("restassured")) return "rest-assured" as const;
+  if (value.includes("locust")) return "locust" as const;
+  if (value.includes("jmeter") || value.includes("jtl")) return "jmeter" as const;
+  if (value.includes("playwright")) return "playwright" as const;
+  return "unknown" as const;
+}
+
+function parseAnsible(evidence: PipelineEvidence): Parsed[] {
+  const results: Parsed[] = [];
+  for (const line of evidence.text.split(/\r?\n/)) {
+    const failed = line.match(/fatal: \[[^\]]+\]: FAILED!.*?(?:msg[=:] ?)?(.*)$/i);
+    if (failed) results.push({ testName: "ansible task", outcome: "failed", errorMessage: failed[1].trim() || line.trim() });
+  }
+  return results.length ? results : parseText(evidence);
+}
+
+function parseLoadTest(evidence: PipelineEvidence): Parsed[] {
+  const rows = evidence.text.split(/\r?\n/).filter(Boolean);
+  const failed = rows.filter((row) => /(?:false|failure|failed|error)/i.test(row));
+  return failed.length
+    ? failed.map((row, index) => ({ testName: `load test sample ${index + 1}`, outcome: "failed" as const, errorMessage: row }))
+    : [{ testName: "load test", outcome: "passed", errorMessage: undefined }];
 }
 
 function normalizeError(value: string): string {

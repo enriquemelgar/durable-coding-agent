@@ -6,7 +6,7 @@ Investigate a normalized `PipelineEvent` and produce a reproducible diagnosis an
 
 ## Procedure
 
-1. Confirm provider, project, pipeline, branch, commit SHA, and event timestamp.
+1. Confirm provider, project, pipeline, branch, commit SHA, event timestamp, and test type (Playwright, Cypress, Ansible, Bruno, REST Assured, Locust, or JMeter).
 2. Retrieve the pipeline and job logs through the CI provider adapter.
 3. Identify the first meaningful failure, not merely downstream failures.
 4. Reproduce the failure locally when possible.

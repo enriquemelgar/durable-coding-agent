@@ -25,12 +25,14 @@ const evidence: PipelineEvidence = {
   commitSha: process.env.GIT_COMMIT_SHA,
   occurredAt: new Date().toISOString(),
   source: option("--source", "log") as PipelineEvidence["source"],
+  testType: option("--test-type", "unknown") as PipelineEvidence["testType"],
   artifactName: evidencePath,
   artifactUrl: process.env.CI_ARTIFACT_URL,
   text,
 };
 
 const records = parsePipelineEvidence(evidence);
-const history = new TestHistory(resolve(process.env.PI_PROJECT ?? ".", ".pi", "ci-history.jsonl"));
+const projectRoot = option("--project-root", process.env.PI_PROJECT ?? ".");
+const history = new TestHistory(resolve(projectRoot, ".pi", "ci-history.jsonl"));
 await history.record(records);
 console.log(JSON.stringify(await history.statistics(), null, 2));

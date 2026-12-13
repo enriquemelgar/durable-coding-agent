@@ -10,21 +10,40 @@ function status(conclusion: unknown, action: unknown): PipelineStatus {
   return "unknown";
 }
 
+export interface GitHubProviderOptions {
+  defaultSecret?: string;
+  secretsByRepository?: Record<string, string>;
+}
+
 export class GitHubProvider implements CiProvider {
   readonly name = "github" as const;
 
-  constructor(private readonly webhookSecret = process.env.GITHUB_WEBHOOK_SECRET) {}
+  constructor(private readonly options: GitHubProviderOptions = {
+    defaultSecret: process.env.GITHUB_WEBHOOK_SECRET,
+  }) {}
+
+  private secretFor(body: string): string | undefined {
+    let repository: string | undefined;
+    try {
+      const payload = JSON.parse(body) as any;
+      repository = payload.repository?.full_name;
+    } catch {
+      return undefined;
+    }
+    return (repository && this.options.secretsByRepository?.[repository]) ?? this.options.defaultSecret;
+  }
 
   async verifyWebhook(
     headers: Record<string, string | undefined>,
     body: string,
   ): Promise<boolean> {
-    if (!this.webhookSecret) return true;
+    const webhookSecret = this.secretFor(body);
+    if (!webhookSecret) return false;
 
     const signature = headers["x-hub-signature-256"];
     if (!signature?.startsWith("sha256=")) return false;
 
-    const expected = createHmac("sha256", this.webhookSecret)
+    const expected = createHmac("sha256", webhookSecret)
       .update(body, "utf8")
       .digest("hex");
     const received = signature.slice("sha256=".length);

@@ -16,7 +16,7 @@
     <section class="hero"><p class="eyebrow">SDET CONTROL ROOM</p><h1 id="page-title">Flaky test intelligence</h1><p id="page-subtitle" class="muted">Recent Playwright failures, grounded evidence, and durable agent conversations.</p></section>
     <section id="flaky-view" class="view">
       <section id="cards" class="cards"></section>
-      <article class="panel"><div class="panel-head"><h2>Failure fingerprints</h2><button id="refresh">Refresh</button></div><div id="failures" class="table-wrap"></div></article>
+      <article class="panel"><div class="panel-head"><h2>Failure fingerprints</h2><div class="panel-actions"><select id="test-type"><option value="all">All test types</option><option>playwright</option><option>cypress</option><option>ansible</option><option>bruno</option><option>rest-assured</option><option>locust</option><option>jmeter</option><option>unknown</option></select><label class="health-radio"><input type="radio" name="health" value="all" checked> All</label><label class="health-radio"><input type="radio" name="health" value="passing"> Passing</label><label class="health-radio"><input type="radio" name="health" value="failed"> Failed</label><label class="health-radio"><input type="radio" name="health" value="flaky"> Flaky</label><button id="refresh">Refresh</button></div></div><div id="failures" class="table-wrap"></div></article>
     </section>
     <section id="creation-view" class="view hidden">
       <section id="creation-cards" class="cards"></section>
@@ -27,11 +27,13 @@
       <article class="panel"><div class="panel-head"><h2>Repair progress</h2><button id="refresh-repairs">Refresh</button></div><div id="repairs" class="repair-list"></div></article>
     </section>
     <section id="conversation-view" class="view hidden">
-      <article class="panel"><div class="panel-head"><h2>Agent conversation</h2><span class="live">LOCAL</span></div><div id="conversation" class="conversation"></div><form id="chat-form" class="chat-form"><textarea id="chat-message" placeholder="Ask the durable agent about this project..."></textarea><button type="submit">Send to agent</button></form></article>
+      <article class="panel"><div class="panel-head"><h2>Agent conversation</h2><span class="live">LOCAL</span></div><div id="chat-progress" class="chat-progress hidden"><div class="progress-label"><strong id="chat-progress-title">Working</strong><span id="chat-progress-percent">0%</span></div><div class="progress-track"><i id="chat-progress-bar"></i></div><ol id="chat-steps" class="chat-steps"></ol></div><div id="conversation" class="conversation"></div><form id="chat-form" class="chat-form"><textarea id="chat-message" placeholder="Ask the durable agent about this project..."></textarea><button type="submit">Send to agent</button></form></article>
     </section>
   </main>
   <script>
     const project = document.querySelector('#project');
+    const testType = document.querySelector('#test-type');
+    const health = () => document.querySelector('input[name="health"]:checked').value;
     const cards = document.querySelector('#cards');
     const failures = document.querySelector('#failures');
     const conversation = document.querySelector('#conversation');
@@ -39,6 +41,11 @@
     const creationStats = document.querySelector('#creation-stats');
     const coverageStats = document.querySelector('#coverage-stats');
     const repairs = document.querySelector('#repairs');
+    const chatProgress = document.querySelector('#chat-progress');
+    const chatProgressTitle = document.querySelector('#chat-progress-title');
+    const chatProgressPercent = document.querySelector('#chat-progress-percent');
+    const chatProgressBar = document.querySelector('#chat-progress-bar');
+    const chatSteps = document.querySelector('#chat-steps');
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
     const textFrom = content => Array.isArray(content) ? content.filter(item => item?.type === 'text').map(item => item.text).join('') : typeof content === 'string' ? content : '';
     function renderConversation(entries) {
@@ -60,14 +67,14 @@
       await refresh();
     }
     async function refresh() {
-      const query = `?project=${encodeURIComponent(project.value)}`;
+      const query = `?project=${encodeURIComponent(project.value)}&testType=${encodeURIComponent(testType.value)}&health=${encodeURIComponent(health())}`;
       const data = await fetch('/api/statistics' + query).then(r => r.json());
       const stats = data.statistics || [];
       const total = stats.reduce((n, s) => n + s.totalRuns, 0);
       const failed = stats.reduce((n, s) => n + s.failedRuns, 0);
       const flaky = stats.filter(s => s.flaky).length;
       cards.innerHTML = [['Tracked tests', stats.length], ['Recorded runs', total], ['Failures', failed], ['Flaky tests', flaky]].map(([label, value]) => `<div class="card"><span>${label}</span><strong>${value}</strong></div>`).join('');
-      failures.innerHTML = stats.length ? `<table><thead><tr><th>Test</th><th>Failure rate</th><th>Runs</th><th>Last seen</th><th></th></tr></thead><tbody>${stats.map(s => `<tr><td><strong>${esc(s.testName)}</strong><small>${esc(s.fingerprint)}</small></td><td><span class="rate ${s.flaky ? 'warn' : ''}">${s.failurePercentage}%</span></td><td>${s.failedRuns} failed / ${s.totalRuns}</td><td>${new Date(s.lastSeen).toLocaleString()}</td><td>${s.flaky ? '<span class="badge">FLAKY</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No failure history yet.</div>';
+      failures.innerHTML = stats.length ? `<table><thead><tr><th>Test</th><th>Health</th><th>Runs</th><th>Last seen</th><th></th></tr></thead><tbody>${stats.map(s => `<tr><td><details class="test-details"><summary><strong>${esc(s.testName)}</strong><small>${esc(s.testType)} · ${esc(s.fingerprint)}</small></summary><div class="run-history">${(s.runs || []).slice().reverse().map(run => `<div class="run-row"><span class="status-dot ${esc(run.outcome)}"></span><strong>${esc(run.outcome)}</strong><span>${run.local ? 'LOCAL' : 'PIPELINE'}</span><code>${esc(run.pipelineId)}</code><time>${new Date(run.recordedAt).toLocaleString()}</time></div>`).join('')}</div></details></td><td><span class="rate ${s.flaky ? 'warn' : s.lastOutcome === 'passed' ? '' : 'bad'}">${s.flaky ? 'FLAKY' : esc(s.lastOutcome.toUpperCase())}</span></td><td>${s.failedRuns} failed / ${s.passedRuns} passed / ${s.totalRuns} total</td><td>${new Date(s.lastSeen).toLocaleString()}</td><td>${s.flaky ? '<span class="badge">FLAKY</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No test history yet.</div>';
       const creation = await fetch('/api/test-creation-statistics' + query).then(r => r.json());
       const folders = creation.statistics || [];
       const created = folders.reduce((n, item) => n + item.created, 0);
@@ -84,8 +91,11 @@
     }
     document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => { document.querySelectorAll('.tab').forEach(item => item.classList.remove('active')); tab.classList.add('active'); document.querySelectorAll('.view').forEach(view => view.classList.add('hidden')); document.querySelector(`#${tab.dataset.view}-view`).classList.remove('hidden'); document.querySelector('#page-title').textContent = tab.dataset.view === 'flaky' ? 'Flaky test intelligence' : tab.dataset.view === 'creation' ? 'Test creation analytics' : tab.dataset.view === 'repairs' ? 'Test repair progress' : 'Agent conversation'; }));
     document.querySelector('#refresh-repairs').addEventListener('click', refresh);
-    document.querySelector('#chat-form').addEventListener('submit', async event => { event.preventDefault(); const field = document.querySelector('#chat-message'); const message = field.value.trim(); if (!message) return; field.disabled = true; try { const result = await fetch('/api/chat', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({project:project.value,message}) }).then(r => r.json()); if (result.error) throw new Error(result.error); field.value = ''; await refresh(); } catch (e) { alert(e.message); } finally { field.disabled = false; } });
-    project.addEventListener('change', refresh); document.querySelector('#refresh').addEventListener('click', refresh); loadProjects().catch(e => { failures.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+    const chatProgressState = { queued: ['Queued for Pi Durable'], opening: ['Opening project session'], thinking: ['Analyzing request', 'Using tools and repository evidence'], finalizing: ['Preparing response'], done: ['Response ready'], failed: ['Request failed'] };
+    function renderChatProgress(job) { const order = ['queued','opening','thinking','finalizing','done']; const index = Math.max(0, order.indexOf(job.phase)); const percent = job.phase === 'done' ? 100 : job.phase === 'failed' ? 100 : Math.min(95, [8, 24, 62, 86][index] || 8); chatProgress.classList.remove('hidden'); chatProgressTitle.textContent = job.message; chatProgressPercent.textContent = `${percent}%`; chatProgressBar.style.width = `${percent}%`; chatSteps.innerHTML = (chatProgressState[job.phase] || []).map((step, i) => `<li class="${i === 0 ? 'current' : ''}">${esc(step)}</li>`).join(''); }
+    async function waitForChat(jobId) { for (;;) { const job = await fetch(`/api/chat-status?id=${encodeURIComponent(jobId)}`).then(r => r.json()); renderChatProgress(job); if (job.phase === 'done') return job; if (job.phase === 'failed') throw new Error(job.error || job.message); await new Promise(resolve => setTimeout(resolve, 700)); } }
+    document.querySelector('#chat-form').addEventListener('submit', async event => { event.preventDefault(); const field = document.querySelector('#chat-message'); const message = field.value.trim(); if (!message) return; field.disabled = true; renderChatProgress({ phase: 'queued', message: 'Queued for Pi Durable' }); try { const result = await fetch('/api/chat', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({project:project.value,message}) }).then(r => r.json()); if (result.error) throw new Error(result.error); field.value = ''; await waitForChat(result.jobId); await refresh(); } catch (e) { renderChatProgress({ phase: 'failed', message: e.message }); } finally { field.disabled = false; } });
+    project.addEventListener('change', refresh); testType.addEventListener('change', refresh); document.querySelectorAll('input[name="health"]').forEach(input => input.addEventListener('change', refresh)); document.querySelector('#refresh').addEventListener('click', refresh); loadProjects().catch(e => { failures.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
   </script>
 </body>
 </html>
