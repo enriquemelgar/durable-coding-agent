@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import type { CiProvider, PipelineEvent, PipelineStatus } from "../../ci-core/src/index.js";
 
 function status(value: unknown): PipelineStatus {
@@ -15,7 +16,12 @@ export class GitLabProvider implements CiProvider {
   constructor(private readonly webhookToken = process.env.GITLAB_WEBHOOK_TOKEN) {}
 
   async verifyWebhook(headers: Record<string, string | undefined>): Promise<boolean> {
-    return !this.webhookToken || headers["x-gitlab-token"] === this.webhookToken;
+    if (!this.webhookToken) return false;
+    const received = headers["x-gitlab-token"];
+    if (!received) return false;
+    const expected = Buffer.from(this.webhookToken, "utf8");
+    const actual = Buffer.from(received, "utf8");
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
   async parseWebhook(_headers: Record<string, string | undefined>, body: string): Promise<PipelineEvent | null> {

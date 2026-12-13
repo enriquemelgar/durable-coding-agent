@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
 import { GitHubProvider } from "../packages/ci-providers/src/github.js";
+import { GitLabProvider } from "../packages/ci-providers/src/gitlab.js";
 import { DurableDomainStore } from "../packages/domain/src/index.js";
 import { loadProjectConfig, validateProjectConfig } from "../packages/project-config/src/index.js";
 
@@ -17,6 +18,16 @@ test("GitHub webhook parsing accepts valid signatures and check suites", async (
   const event = await provider.parseWebhook({ "x-github-event": "check_suite" }, body);
   assert.equal(event?.status, "passed");
   assert.equal((event?.raw as any).pullRequestNumber, 7);
+});
+
+test("GitLab pipeline webhooks use constant-time token verification", async () => {
+  const provider = new GitLabProvider("gitlab-secret");
+  const body = JSON.stringify({ object_kind: "pipeline", project: { id: 12, path_with_namespace: "group/repo", web_url: "https://gitlab.example/group/repo" }, object_attributes: { id: 9, status: "success", sha: "abc", ref: "main", finished_at: "2026-01-01T00:00:00Z" } });
+  assert.equal(await provider.verifyWebhook({ "x-gitlab-token": "wrong" }), false);
+  assert.equal(await provider.verifyWebhook({ "x-gitlab-token": "gitlab-secret" }), true);
+  const event = await provider.parseWebhook({}, body);
+  assert.equal(event?.provider, "gitlab");
+  assert.equal(event?.status, "passed");
 });
 
 test("domain events are idempotent by type and id", async () => {
