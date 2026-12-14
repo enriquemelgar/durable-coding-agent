@@ -6,6 +6,7 @@
   "scripts": {
     "agent": "tsx apps/agent/src/index.ts",
     "watcher": "tsx apps/ci-watcher/src/index.ts",
+    "watcher:once": "CI_POLL_ONCE=true tsx apps/ci-watcher/src/index.ts",
     "analyze": "tsx apps/failure-analyzer/src/index.ts",
     "dashboard:build": "tsc -p apps/dashboard/tsconfig.client.json",
     "dashboard": "pnpm run dashboard:build && tsx apps/dashboard/src/server.ts",

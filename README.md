@@ -108,6 +108,9 @@ PI_PROJECTS=/path/to/project-a,/path/to/project-b,/path/to/project
 GITHUB_PROJECT_PATHS={"org/project":"/path/to/project"}
 GITLAB_PROJECT_PATHS={"group/project":"/path/to/project"}
 CI_PROJECT_PATHS={"github:org/project":"/path/to/project","gitlab:group/project":"/path/to/project"}
+CI_POLL_ENABLED=true
+CI_POLL_INTERVAL_MS=300000
+GITLAB_API_TOKEN=read-only-token
 ```
 
 4. Add a repository-specific webhook secret. The same secret must be configured in GitHub Settings → Webhooks:
@@ -154,7 +157,7 @@ Start it:
 pnpm run dashboard
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dashboard is bound to localhost by default and does not expose project paths publicly. On first start it asks you to authenticate with ChatGPT OAuth; the server must remain running for chat requests.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dashboard is bound to localhost by default and does not expose project paths publicly. Use the **Sign in** button to authenticate with OpenAI ChatGPT Pro, Claude Pro/Max, or a Radius subscription. OAuth opens in a browser popup and any provider prompts are completed in the dashboard dialog. Credentials remain in the local Pi credential store; the selected provider is used for subsequent chat requests.
 
 The menu separates flaky-test intelligence, Zephyr test-creation analytics by folder, agent chat, and test repair progress. Project state is read from `.pi/ci-history.jsonl`, `.pi/test-creation-history.jsonl`, `.pi/coverage-history.jsonl`, `.pi/repair-history.jsonl`, and `.pi/agent.sqlite`.
 
