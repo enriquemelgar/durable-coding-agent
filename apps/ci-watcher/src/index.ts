@@ -48,6 +48,12 @@ const githubSecrets = jsonEnv("GITHUB_WEBHOOK_SECRETS");
 const githubProjectPaths = jsonEnv("GITHUB_PROJECT_PATHS");
 const gitlabProjectPaths = jsonEnv("GITLAB_PROJECT_PATHS");
 const ciProjectPaths = jsonEnv("CI_PROJECT_PATHS");
+const pollingEnabled = process.env.CI_POLL_ENABLED !== "false";
+const pollingIntervalMs = Math.max(30_000, Number(process.env.CI_POLL_INTERVAL_MS ?? 300_000));
+const githubApiUrl = process.env.GITHUB_API_URL ?? "https://api.github.com";
+const gitlabApiUrl = (process.env.GITLAB_API_URL ?? "https://gitlab.com").replace(/\/$/, "");
+const githubPollToken = process.env.GITHUB_TOKEN ?? process.env.GITHUB_POLL_TOKEN;
+const gitlabPollToken = process.env.GITLAB_API_TOKEN ?? process.env.GITLAB_TOKEN;
 
 function projectPathFor(event: PipelineEvent): string | undefined {
   const raw = event.raw as any;
@@ -210,6 +216,70 @@ async function ingestGitHubArtifact(event: PipelineEvent) {
   }
 }
 
+type PollState = Record<string, { updatedAt?: string; eventIds: string[] }>;
+
+async function readPollState(projectPath: string): Promise<PollState> {
+  try { return JSON.parse(await readFile(join(projectPath, ".pi", "polling-state.json"), "utf8")) as PollState; } catch (error: any) { if (error?.code === "ENOENT") return {}; throw error; }
+}
+
+async function writePollState(projectPath: string, state: PollState): Promise<void> {
+  await mkdir(join(projectPath, ".pi"), { recursive: true });
+  await writeFile(join(projectPath, ".pi", "polling-state.json"), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+async function fetchJson(url: string, headers: Record<string, string>): Promise<any> {
+  const response = await fetch(url, { headers });
+  if (!response.ok) throw new Error(`Polling request failed: HTTP ${response.status} ${url}`);
+  return response.json();
+}
+
+function githubPollRepos(): string[] {
+  return [...new Set([...Object.keys(githubProjectPaths), ...Object.keys(ciProjectPaths).filter(key => key.startsWith("github:")).map(key => key.slice("github:".length))])];
+}
+
+function gitlabPollProjects(): string[] {
+  return [...new Set([...Object.keys(gitlabProjectPaths), ...Object.keys(ciProjectPaths).filter(key => key.startsWith("gitlab:")).map(key => key.slice("gitlab:".length))])];
+}
+
+async function pollGitHub(project: string): Promise<void> {
+  if (!githubPollToken) return;
+  const localPath = githubProjectPaths[project] ?? ciProjectPaths[`github:${project}`];
+  if (!localPath) return;
+  const state = await readPollState(localPath); const cursor = state[project] ?? { eventIds: [] };
+  const runs = await fetchJson(`${githubApiUrl}/repos/${project}/actions/runs?per_page=100`, { authorization: `Bearer ${githubPollToken}`, accept: "application/vnd.github+json", "user-agent": "pi-durable-ci-watcher" });
+  const candidates = (runs.workflow_runs ?? []).filter((run: any) => run.status === "completed").sort((a: any, b: any) => String(a.updated_at).localeCompare(String(b.updated_at)));
+  for (const run of candidates) {
+    const id = `github:${run.id}:${run.run_attempt ?? run.updated_at}`;
+    if (cursor.eventIds.includes(id) || (cursor.updatedAt && String(run.updated_at) <= cursor.updatedAt)) continue;
+    const event: PipelineEvent = { id, provider: "github", projectId: project, projectUrl: `https://github.com/${project}`, pipelineId: String(run.id), commitSha: run.head_sha, branch: run.head_branch, status: run.conclusion === "success" ? "passed" : run.conclusion === "cancelled" ? "canceled" : run.conclusion === "failure" ? "failed" : "unknown", occurredAt: run.updated_at ?? run.created_at, url: run.html_url, raw: { workflow_run: { ...run, artifacts_url: `${githubApiUrl}/repos/${project}/actions/runs/${run.id}/artifacts` } } };
+    await notifyAgent(event); cursor.eventIds.push(id); cursor.updatedAt = event.occurredAt;
+  }
+  cursor.eventIds = cursor.eventIds.slice(-500); state[project] = cursor; await writePollState(localPath, state);
+}
+
+async function pollGitLab(project: string): Promise<void> {
+  if (!gitlabPollToken) return;
+  const localPath = gitlabProjectPaths[project] ?? ciProjectPaths[`gitlab:${project}`];
+  if (!localPath) return;
+  const state = await readPollState(localPath); const cursor = state[project] ?? { eventIds: [] };
+  const encoded = encodeURIComponent(project); const query = new URLSearchParams({ per_page: "100", order_by: "updated_at", sort: "asc" });
+  if (cursor.updatedAt) query.set("updated_after", cursor.updatedAt);
+  const pipelines = await fetchJson(`${gitlabApiUrl}/api/v4/projects/${encoded}/pipelines?${query}`, { "PRIVATE-TOKEN": gitlabPollToken, accept: "application/json" });
+  for (const pipeline of (pipelines ?? [])) {
+    const id = `gitlab:${project}:${pipeline.id}:${pipeline.updated_at ?? pipeline.status}`;
+    if (cursor.eventIds.includes(id)) continue;
+    const status = pipeline.status === "success" ? "passed" : pipeline.status === "failed" ? "failed" : pipeline.status === "canceled" ? "canceled" : ["running", "pending", "created"].includes(pipeline.status) ? "running" : "unknown";
+    const event: PipelineEvent = { id, provider: "gitlab", projectId: String(pipeline.project_id ?? project), projectUrl: `${gitlabApiUrl}/${project}`, pipelineId: String(pipeline.id), commitSha: pipeline.sha, branch: pipeline.ref, status, occurredAt: pipeline.updated_at ?? pipeline.created_at, url: pipeline.web_url ?? `${gitlabApiUrl}/${project}/-/pipelines/${pipeline.id}`, raw: { object_kind: "pipeline", project: { id: pipeline.project_id, path_with_namespace: project, web_url: `${gitlabApiUrl}/${project}` }, object_attributes: pipeline } };
+    await notifyAgent(event); cursor.eventIds.push(id); cursor.updatedAt = event.occurredAt;
+  }
+  cursor.eventIds = cursor.eventIds.slice(-500); state[project] = cursor; await writePollState(localPath, state);
+}
+
+async function pollOnce(): Promise<void> {
+  if (!pollingEnabled) return;
+  await Promise.all([...githubPollRepos().map(project => pollGitHub(project)), ...gitlabPollProjects().map(project => pollGitLab(project))].map(task => task.catch(error => console.error("CI polling failed", error))));
+}
+
 async function notifyAgent(event: PipelineEvent) {
   console.log(JSON.stringify({ type: "pipeline_event", event }));
   const projectPath = projectPathFor(event);
@@ -332,6 +402,11 @@ async function main() {
   }
   server.listen(port, () => {
     console.log(`CI watcher listening on http://localhost:${port}`);
+    if (pollingEnabled) {
+      void pollOnce();
+      setInterval(() => void pollOnce(), pollingIntervalMs);
+      console.log(`CI polling enabled every ${pollingIntervalMs}ms`);
+    }
   });
 }
 

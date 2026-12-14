@@ -75,9 +75,50 @@ class DashboardView {
         $("#refresh-repairs").addEventListener("click", async () => { await this.vm.refresh(); this.render(); });
         document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => { document.querySelectorAll(".tab").forEach(item => item.classList.remove("active")); tab.classList.add("active"); document.querySelectorAll(".view").forEach(item => item.classList.add("hidden")); $(`#${tab.dataset.view}-view`).classList.remove("hidden"); }));
         $("#chat-form").addEventListener("submit", (event) => this.chat(event));
+        $("#sign-in").addEventListener("click", () => this.openAuth());
+        $("#auth-close").addEventListener("click", () => $("#auth-dialog").close());
     }
     render() { const project = $("#project"); project.innerHTML = this.vm.projects.map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join(""); project.value = this.vm.project; $("#cards").innerHTML = Components.cards([["Tracked tests", this.vm.statistics.length], ["Recorded runs", this.vm.statistics.reduce((sum, item) => sum + item.totalRuns, 0)], ["Failures", this.vm.statistics.reduce((sum, item) => sum + item.failedRuns, 0)], ["Quality gate", this.vm.qualityGates.passed ? "PASS" : "BLOCK"]]); $("#failures").innerHTML = Components.failures(this.vm.statistics); $("#creation-stats").innerHTML = `<pre class="whitespace-pre-wrap text-slate-300">${esc(JSON.stringify(this.vm.creation, null, 2))}</pre>`; $("#coverage-stats").innerHTML = `<pre class="whitespace-pre-wrap text-slate-300">${esc(JSON.stringify(this.vm.coverage, null, 2))}</pre>`; $("#repairs").innerHTML = Components.repairs(this.vm.repairs); $("#repairs").querySelectorAll(".repair-card").forEach(card => card.addEventListener("click", () => { const run = this.vm.repairs.find(item => item.id === card.dataset.repairId); if (run)
         $("#repair-detail").innerHTML = `<span class="text-xs uppercase text-cyan-300">${esc(run.phase.replaceAll("_", " "))}</span><h3 class="mt-3 text-lg font-semibold text-slate-200">${esc(run.testName || run.id)}</h3><h4 class="mt-5 text-xs font-bold uppercase tracking-wider text-cyan-300">Evidence</h4><pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs">${esc(run.diagnostic?.failureEvidence || "No failure evidence captured.")}</pre><h4 class="mt-5 text-xs font-bold uppercase tracking-wider text-cyan-300">Proposed fix</h4><p class="mt-2 text-slate-300">${esc(run.diagnostic?.proposedFix || run.explanation || "No proposed fix yet.")}</p>`; })); $("#conversation").innerHTML = Components.conversation(this.vm.conversation); }
+    async openAuth() {
+        const dialog = $("#auth-dialog");
+        dialog.showModal();
+        const data = await this.vm.api.get("/api/auth/providers");
+        $("#auth-providers").innerHTML = data.providers.map(provider => `<button data-provider="${esc(provider.id)}" class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-left hover:border-cyan-300"><strong>${esc(provider.label)}</strong><span class="mt-1 block text-xs ${provider.authenticated ? "text-emerald-300" : "text-slate-400"}">${provider.authenticated ? "Signed in" : "Sign in with subscription"}</span></button>`).join("");
+        $("#auth-providers").querySelectorAll("button").forEach(button => button.addEventListener("click", async () => {
+            // Open synchronously from the user gesture; OAuth redirects are delivered later.
+            const authWindow = window.open("about:blank", "pi-provider-auth", "popup,width=900,height=700");
+            if (!authWindow)
+                $("#auth-status").textContent = "Popup blocked. Allow popups for this dashboard and choose the provider again.";
+            const result = await this.vm.api.post("/api/auth/login", { provider: button.dataset.provider });
+            $("#auth-status").textContent = "Waiting for the provider sign-in flow…";
+            let renderedPrompt = "";
+            for (;;) {
+                const job = await this.vm.api.get(`/api/auth/status/${encodeURIComponent(result.jobId)}`);
+                const open = job.events?.find((event) => event.type === "open");
+                if (open?.url && authWindow && !authWindow.closed)
+                    authWindow.location.href = open.url;
+                if (job.prompt) {
+                    const promptKey = JSON.stringify(job.prompt);
+                    if (promptKey !== renderedPrompt) {
+                        renderedPrompt = promptKey;
+                        const options = job.prompt.type === "select" ? `<select id="auth-value" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3">${(job.prompt.options ?? []).map((option) => `<option value="${esc(option.id)}">${esc(option.label)}</option>`).join("")}</select>` : `<input id="auth-value" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3" type="${job.prompt.type === "secret" ? "password" : "text"}">`;
+                        $("#auth-prompt").innerHTML = `<label class="block text-sm text-slate-300">${esc(job.prompt.message)}${options}</label><button id="auth-submit" class="mt-3 rounded-lg bg-blue-600 px-4 py-2">Continue</button>`;
+                        $("#auth-submit").addEventListener("click", async () => { const value = $("#auth-value").value; await this.vm.api.post(`/api/auth/respond/${encodeURIComponent(result.jobId)}`, { value }); $("#auth-prompt").textContent = "Response submitted…"; }, { once: true });
+                    }
+                }
+                $("#auth-status").textContent = job.message;
+                if (job.phase === "complete" || job.phase === "failed") {
+                    if (authWindow && !authWindow.closed && job.phase === "complete")
+                        authWindow.close();
+                    if (job.error)
+                        $("#auth-status").textContent = job.error;
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 700));
+            }
+        }));
+    }
     async chat(event) { event.preventDefault(); const field = $("#chat-message"); if (!field.value.trim())
         return; const result = await this.vm.api.post("/api/chat", { project: this.vm.project, message: field.value.trim() }); field.value = ""; let job; do {
         await new Promise(resolve => setTimeout(resolve, 700));
