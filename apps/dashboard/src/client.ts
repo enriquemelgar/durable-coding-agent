@@ -47,8 +47,31 @@ class DashboardView {
     $("#refresh").addEventListener("click", async () => { await this.vm.refresh(); this.render(); }); $("#refresh-repairs").addEventListener("click", async () => { await this.vm.refresh(); this.render(); });
     document.querySelectorAll<HTMLElement>(".tab").forEach((tab: HTMLElement) => tab.addEventListener("click", () => { document.querySelectorAll(".tab").forEach(item => item.classList.remove("active")); tab.classList.add("active"); document.querySelectorAll(".view").forEach(item => item.classList.add("hidden")); $(`#${tab.dataset.view}-view`).classList.remove("hidden"); }));
     $("#chat-form").addEventListener("submit", (event: Event) => this.chat(event));
+    $("#sign-in").addEventListener("click", () => this.openAuth());
+    $("#auth-close").addEventListener("click", () => ($("#auth-dialog") as HTMLDialogElement).close());
   }
   render() { const project = $("#project") as HTMLSelectElement; project.innerHTML = this.vm.projects.map(item => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join(""); project.value = this.vm.project; $("#cards").innerHTML = Components.cards([["Tracked tests", this.vm.statistics.length], ["Recorded runs", this.vm.statistics.reduce((sum, item) => sum + item.totalRuns, 0)], ["Failures", this.vm.statistics.reduce((sum, item) => sum + item.failedRuns, 0)], ["Quality gate", this.vm.qualityGates.passed ? "PASS" : "BLOCK"]]); $("#failures").innerHTML = Components.failures(this.vm.statistics); $("#creation-stats").innerHTML = `<pre class="whitespace-pre-wrap text-slate-300">${esc(JSON.stringify(this.vm.creation, null, 2))}</pre>`; $("#coverage-stats").innerHTML = `<pre class="whitespace-pre-wrap text-slate-300">${esc(JSON.stringify(this.vm.coverage, null, 2))}</pre>`; $("#repairs").innerHTML = Components.repairs(this.vm.repairs); $("#repairs").querySelectorAll<HTMLElement>(".repair-card").forEach(card => card.addEventListener("click", () => { const run = this.vm.repairs.find(item => item.id === card.dataset.repairId); if (run) $("#repair-detail").innerHTML = `<span class="text-xs uppercase text-cyan-300">${esc(run.phase.replaceAll("_", " "))}</span><h3 class="mt-3 text-lg font-semibold text-slate-200">${esc(run.testName || run.id)}</h3><h4 class="mt-5 text-xs font-bold uppercase tracking-wider text-cyan-300">Evidence</h4><pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-xs">${esc(run.diagnostic?.failureEvidence || "No failure evidence captured.")}</pre><h4 class="mt-5 text-xs font-bold uppercase tracking-wider text-cyan-300">Proposed fix</h4><p class="mt-2 text-slate-300">${esc(run.diagnostic?.proposedFix || run.explanation || "No proposed fix yet.")}</p>`; })); $("#conversation").innerHTML = Components.conversation(this.vm.conversation); }
+  async openAuth() {
+    const dialog = $("#auth-dialog") as HTMLDialogElement; dialog.showModal();
+    const data = await this.vm.api.get<{ providers: Array<{ id: string; label: string; authenticated: boolean }> }>("/api/auth/providers");
+    $("#auth-providers").innerHTML = data.providers.map(provider => `<button data-provider="${esc(provider.id)}" class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-left hover:border-cyan-300"><strong>${esc(provider.label)}</strong><span class="mt-1 block text-xs ${provider.authenticated ? "text-emerald-300" : "text-slate-400"}">${provider.authenticated ? "Signed in" : "Sign in with subscription"}</span></button>`).join("");
+    $("#auth-providers").querySelectorAll<HTMLButtonElement>("button").forEach(button => button.addEventListener("click", async () => {
+      const result = await this.vm.api.post<{ jobId: string }>("/api/auth/login", { provider: button.dataset.provider });
+      $("#auth-status").textContent = "Waiting for the provider sign-in flow…";
+      for (;;) {
+        const job = await this.vm.api.get<any>(`/api/auth/status/${encodeURIComponent(result.jobId)}`);
+        const open = job.events?.find((event: any) => event.type === "open");
+        if (open?.url && !(button as any)._opened) { (button as any)._opened = true; window.open(open.url, "pi-auth", "popup,width=900,height=700"); }
+        if (job.prompt) {
+          $("#auth-prompt").innerHTML = `<label class="block text-sm text-slate-300">${esc(job.prompt.message)}<input id="auth-value" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3" type="${job.prompt.type === "secret" ? "password" : "text"}"></label><button id="auth-submit" class="mt-3 rounded-lg bg-blue-600 px-4 py-2">Continue</button>`;
+          $("#auth-submit").addEventListener("click", async () => { const value = ($("#auth-value") as HTMLInputElement).value; await this.vm.api.post(`/api/auth/respond/${encodeURIComponent(result.jobId)}`, { value }); $("#auth-prompt").textContent = "Response submitted…"; }, { once: true });
+        }
+        $("#auth-status").textContent = job.message;
+        if (job.phase === "complete" || job.phase === "failed") { if (job.error) $("#auth-status").textContent = job.error; break; }
+        await new Promise(resolve => setTimeout(resolve, 700));
+      }
+    }));
+  }
   async chat(event: Event) { event.preventDefault(); const field = $("#chat-message") as HTMLTextAreaElement; if (!field.value.trim()) return; const result = await this.vm.api.post<{ jobId: string }>("/api/chat", { project: this.vm.project, message: field.value.trim() }); field.value = ""; let job: ChatJob; do { await new Promise(resolve => setTimeout(resolve, 700)); job = await this.vm.api.get<ChatJob>(`/api/chat-status?id=${encodeURIComponent(result.jobId)}`); } while (!["done", "failed"].includes(job.phase)); await this.vm.refresh(); this.render(); }
 }
 

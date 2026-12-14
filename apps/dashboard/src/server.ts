@@ -31,7 +31,8 @@ import { loadProjectConfig, evaluateQualityGates } from "../../../packages/proje
 
 const context = BACKGROUND_CONTEXT;
 const execFileAsync = promisify(execFile);
-const providerId = process.env.PI_PROVIDER ?? "openai-codex";
+let activeProviderId = process.env.PI_PROVIDER ?? "openai-codex";
+const supportedAuthProviders = ["openai-codex", "anthropic", "radius"] as const;
 const port = Number(process.env.DASHBOARD_PORT ?? 3000);
 const dashboardToken = process.env.DASHBOARD_TOKEN;
 const publicDir = resolve(dirname(new URL(import.meta.url).pathname), "../public");
@@ -41,16 +42,17 @@ const projects = (process.env.PI_PROJECTS ?? process.env.PI_PROJECT ?? process.c
   .filter(Boolean);
 
 const models = createModels();
-if (providerId === "anthropic") models.setProvider(anthropicProvider());
-else if (providerId === "radius") models.setProvider(radiusProvider({ gateway: process.env.RADIUS_GATEWAY }));
-else if (providerId === "openai-codex") models.setProvider(openaiCodexProvider());
-else throw new Error(`Unsupported PI_PROVIDER: ${providerId}`);
+models.setProvider(openaiCodexProvider());
+models.setProvider(anthropicProvider());
+models.setProvider(radiusProvider({ gateway: process.env.RADIUS_GATEWAY }));
 const registry = createRegistry();
 registry.install(CodingTools);
 
 type ChatPhase = "queued" | "opening" | "thinking" | "finalizing" | "done" | "failed";
 type ChatJob = { id: string; phase: ChatPhase; message: string; answer?: unknown; error?: string; updatedAt: string };
 const chatJobs = new Map<string, ChatJob>();
+type AuthJob = { id: string; provider: string; phase: "starting" | "waiting" | "complete" | "failed"; message: string; events: unknown[]; prompt?: { type: string; message: string; options?: unknown[] }; resolvePrompt?: (value: string) => void; error?: string };
+const authJobs = new Map<string, AuthJob>();
 
 function projectFor(value: string | null): string {
   const project = resolve(value ?? projects[0]);
@@ -61,7 +63,7 @@ function projectFor(value: string | null): string {
 async function loginWithProvider() {
   const terminal = createInterface({ input, output });
   try {
-    await models.login(providerId, "oauth", {
+    await models.login(activeProviderId, "oauth", {
       prompt: async (request: any) => {
         if (request.type === "select") {
           console.log(request.options.map((option: any, i: number) => `${i + 1}. ${option.label}`).join("\n"));
@@ -90,7 +92,7 @@ async function openProject(projectDir: string) {
   );
   const root = await harness.root(context, {
     agent: {
-      model: { provider: providerId, modelId: process.env.PI_MODEL ?? (providerId === "anthropic" ? "claude-sonnet-4-5" : "gpt-5.6-luna") },
+      model: { provider: activeProviderId, modelId: process.env.PI_MODEL ?? (activeProviderId === "anthropic" ? "claude-sonnet-4-5" : activeProviderId === "radius" ? "gemini-4-neon" : "gpt-5.6-luna") },
       cwd: projectDir,
       instructions: "You are a careful SDET coding agent. Read AGENTS.md and relevant skills before acting. Ground claims in repository evidence.",
     },
@@ -177,6 +179,29 @@ const server = createServer(async (request, response) => {
       await json(response, { error: "Dashboard authentication required" }, 401);
       return;
     }
+    if (url.pathname === "/api/auth/providers" && request.method === "GET") {
+      const providers = await Promise.all(supportedAuthProviders.map(async provider => ({ id: provider, authenticated: Boolean(await models.checkAuth(provider)), label: provider === "openai-codex" ? "OpenAI ChatGPT Pro" : provider === "anthropic" ? "Claude Pro / Max" : "Radius subscription" })));
+      await json(response, { activeProvider: activeProviderId, providers });
+      return;
+    }
+    if (url.pathname === "/api/auth/login" && request.method === "POST") {
+      const body = JSON.parse(await readBody(request)) as { provider?: string };
+      const provider = body.provider;
+      if (!provider || !supportedAuthProviders.includes(provider as any)) return json(response, { error: "Unsupported sign-in provider" }, 400);
+      const id = `auth:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+      const job: AuthJob = { id, provider, phase: "starting", message: "Starting sign-in", events: [] };
+      authJobs.set(id, job);
+      void models.login(provider, "oauth", {
+        prompt: async (prompt: any) => new Promise<string>(resolvePrompt => { job.phase = "waiting"; job.prompt = { type: prompt.type, message: prompt.message, options: prompt.options }; job.resolvePrompt = resolvePrompt; }),
+        notify: (event: any) => { job.events.push(event); job.message = event.message ?? "Continue sign-in in the opened window"; if (event.type === "auth_url") job.events.push({ type: "open", url: event.url }); },
+      }).then(() => { job.phase = "complete"; job.message = "Signed in successfully"; activeProviderId = provider; }).catch(error => { job.phase = "failed"; job.error = error instanceof Error ? error.message : "Sign-in failed"; job.message = "Sign-in failed"; });
+      await json(response, { jobId: id }, 202);
+      return;
+    }
+    const authStatus = url.pathname.match(/^\/api\/auth\/status\/([^/]+)$/);
+    if (authStatus && request.method === "GET") { const job = authJobs.get(decodeURIComponent(authStatus[1])); if (!job) return json(response, { error: "Sign-in session not found" }, 404); await json(response, { ...job, resolvePrompt: undefined }); return; }
+    const authRespond = url.pathname.match(/^\/api\/auth\/respond\/([^/]+)$/);
+    if (authRespond && request.method === "POST") { const job = authJobs.get(decodeURIComponent(authRespond[1])); if (!job?.resolvePrompt) return json(response, { error: "No sign-in prompt is waiting" }, 409); const body = JSON.parse(await readBody(request)) as { value?: string }; if (typeof body.value !== "string") return json(response, { error: "A sign-in response is required" }, 400); const resolvePrompt = job.resolvePrompt; job.resolvePrompt = undefined; job.prompt = undefined; resolvePrompt(body.value); await json(response, { accepted: true }); return; }
     if (url.pathname === "/api/projects") {
       await json(response, { projects: projects.map((path) => ({ id: path, name: path.split("/").pop(), path })) });
       return;
@@ -270,7 +295,6 @@ const server = createServer(async (request, response) => {
 });
 
 async function main() {
-  if (!(await models.getAuth(providerId))) await loginWithProvider();
   server.listen(port, "127.0.0.1", () => {
     console.log(`Dashboard available at http://127.0.0.1:${port}`);
   });
