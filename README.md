@@ -106,6 +106,8 @@ PI_PROJECTS=/path/to/project-a,/path/to/project-b,/path/to/project
 
 ```env
 GITHUB_PROJECT_PATHS={"org/project":"/path/to/project"}
+GITLAB_PROJECT_PATHS={"group/project":"/path/to/project"}
+CI_PROJECT_PATHS={"github:org/project":"/path/to/project","gitlab:group/project":"/path/to/project"}
 ```
 
 4. Add a repository-specific webhook secret. The same secret must be configured in GitHub Settings → Webhooks:
@@ -116,7 +118,7 @@ GITHUB_WEBHOOK_SECRETS={"org/project":"a-long-random-secret"}
 
 5. Ensure `GITHUB_TOKEN` can read Actions artifacts. For repair PRs it also needs repository contents and pull-request write access.
 
-6. Configure the repository webhook to send `Workflow runs` and `Pull requests` events to the watcher:
+6. Configure the repository webhook to send GitHub `Workflow runs`, `Check suites`, and `Pull requests` events, or GitLab `Pipeline` events, to the watcher:
 
 ```text
 POST https://your-public-host/webhooks/github
