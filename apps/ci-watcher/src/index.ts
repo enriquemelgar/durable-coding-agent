@@ -396,9 +396,16 @@ const server = createServer(async (request, response) => {
 });
 
 async function main() {
-  if (!(await repairModels.getAuth(providerId))) {
+  const oneShot = process.env.CI_POLL_ONCE === "true";
+  const authenticated = Boolean(await repairModels.getAuth(providerId));
+  if (!authenticated && !oneShot) {
     console.log(`No credentials available for ${providerId}; starting OAuth login for automatic repairs.`);
     await loginRepairProvider();
+  }
+  if (oneShot) {
+    if (!authenticated) console.warn(`No model credentials available for ${providerId}; polling will continue but automated triage/repair may be unavailable.`);
+    await pollOnce();
+    return;
   }
   server.listen(port, () => {
     console.log(`CI watcher listening on http://localhost:${port}`);
