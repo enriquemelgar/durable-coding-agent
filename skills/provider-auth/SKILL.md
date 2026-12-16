@@ -20,4 +20,4 @@ Set `PI_MODEL` to a model available to that provider. Radius models must come fr
 6. Never copy browser cookies or session tokens into configuration.
 7. Keep credentials out of Git, SQLite, prompts, logs, and artifacts.
 
-The local dashboard may prompt for OAuth at startup. Production deployments should use a persistent credential store or secret manager and must authenticate the dashboard before exposing chat.
+The local dashboard provides a provider allowlist in its Sign in dialog for OpenAI ChatGPT Pro, Claude Pro/Max, and Radius subscriptions. OAuth opens in a browser popup and provider prompts are returned to the local dialog. Production deployments should use a persistent credential store or secret manager and must authenticate the dashboard before exposing chat.
