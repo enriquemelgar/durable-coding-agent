@@ -108,6 +108,9 @@ PI_PROJECTS=/path/to/project-a,/path/to/project-b,/path/to/project
 GITHUB_PROJECT_PATHS={"org/project":"/path/to/project"}
 GITLAB_PROJECT_PATHS={"group/project":"/path/to/project"}
 CI_PROJECT_PATHS={"github:org/project":"/path/to/project","gitlab:group/project":"/path/to/project"}
+CI_POLL_ENABLED=true
+CI_POLL_INTERVAL_MS=300000
+GITLAB_API_TOKEN=read-only-token
 ```
 
 4. Add a repository-specific webhook secret. The same secret must be configured in GitHub Settings → Webhooks:
