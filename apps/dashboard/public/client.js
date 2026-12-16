@@ -86,21 +86,31 @@ class DashboardView {
         const data = await this.vm.api.get("/api/auth/providers");
         $("#auth-providers").innerHTML = data.providers.map(provider => `<button data-provider="${esc(provider.id)}" class="rounded-lg border border-slate-700 bg-slate-800 p-4 text-left hover:border-cyan-300"><strong>${esc(provider.label)}</strong><span class="mt-1 block text-xs ${provider.authenticated ? "text-emerald-300" : "text-slate-400"}">${provider.authenticated ? "Signed in" : "Sign in with subscription"}</span></button>`).join("");
         $("#auth-providers").querySelectorAll("button").forEach(button => button.addEventListener("click", async () => {
+            // Open synchronously from the user gesture; OAuth redirects are delivered later.
+            const authWindow = window.open("about:blank", "pi-provider-auth", "popup,width=900,height=700");
+            if (!authWindow)
+                $("#auth-status").textContent = "Popup blocked. Allow popups for this dashboard and choose the provider again.";
             const result = await this.vm.api.post("/api/auth/login", { provider: button.dataset.provider });
             $("#auth-status").textContent = "Waiting for the provider sign-in flow…";
+            let renderedPrompt = "";
             for (;;) {
                 const job = await this.vm.api.get(`/api/auth/status/${encodeURIComponent(result.jobId)}`);
                 const open = job.events?.find((event) => event.type === "open");
-                if (open?.url && !button._opened) {
-                    button._opened = true;
-                    window.open(open.url, "pi-auth", "popup,width=900,height=700");
-                }
+                if (open?.url && authWindow && !authWindow.closed)
+                    authWindow.location.href = open.url;
                 if (job.prompt) {
-                    $("#auth-prompt").innerHTML = `<label class="block text-sm text-slate-300">${esc(job.prompt.message)}<input id="auth-value" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3" type="${job.prompt.type === "secret" ? "password" : "text"}"></label><button id="auth-submit" class="mt-3 rounded-lg bg-blue-600 px-4 py-2">Continue</button>`;
-                    $("#auth-submit").addEventListener("click", async () => { const value = $("#auth-value").value; await this.vm.api.post(`/api/auth/respond/${encodeURIComponent(result.jobId)}`, { value }); $("#auth-prompt").textContent = "Response submitted…"; }, { once: true });
+                    const promptKey = JSON.stringify(job.prompt);
+                    if (promptKey !== renderedPrompt) {
+                        renderedPrompt = promptKey;
+                        const options = job.prompt.type === "select" ? `<select id="auth-value" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3">${(job.prompt.options ?? []).map((option) => `<option value="${esc(option.id)}">${esc(option.label)}</option>`).join("")}</select>` : `<input id="auth-value" class="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 p-3" type="${job.prompt.type === "secret" ? "password" : "text"}">`;
+                        $("#auth-prompt").innerHTML = `<label class="block text-sm text-slate-300">${esc(job.prompt.message)}${options}</label><button id="auth-submit" class="mt-3 rounded-lg bg-blue-600 px-4 py-2">Continue</button>`;
+                        $("#auth-submit").addEventListener("click", async () => { const value = $("#auth-value").value; await this.vm.api.post(`/api/auth/respond/${encodeURIComponent(result.jobId)}`, { value }); $("#auth-prompt").textContent = "Response submitted…"; }, { once: true });
+                    }
                 }
                 $("#auth-status").textContent = job.message;
                 if (job.phase === "complete" || job.phase === "failed") {
+                    if (authWindow && !authWindow.closed && job.phase === "complete")
+                        authWindow.close();
                     if (job.error)
                         $("#auth-status").textContent = job.error;
                     break;
